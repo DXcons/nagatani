@@ -62,6 +62,31 @@
   .assigned-chip { background: #dcfce7; color: #166534; padding: 2px 10px; border-radius: 999px; font-weight: 700; }
   .grid-table td.assigned-cell, .grid-table tbody tr:nth-child(even) td.assigned-cell { background: #dcfce7; }
   .grid-table td.assigned-cell input { background: #dcfce7; color: #166534; border-color: #86efac; }
+
+  /* 印刷ボタン（オレンジ） */
+  .btn-orange { background: #f97316; color: #fff; border-color: #ea580c; font-weight: 700; }
+  .btn-orange:hover { background: #ea580c; }
+
+  /* 印刷用（画面では非表示） */
+  #print-area { display: none; }
+  @media print {
+    @page { size: A4 landscape; margin: 10mm; }
+    body { background: #fff !important; }
+    body > *:not(#print-area) { display: none !important; }
+    #print-area { display: block; color: #000; font-family: inherit; }
+    #print-area .p-title { font-size: 16pt; font-weight: 700; margin: 0 0 2mm; }
+    #print-area .p-sub { font-size: 10pt; margin: 0 0 4mm; }
+    #print-area .p-block { margin-bottom: 5mm; page-break-inside: avoid; break-inside: avoid; }
+    #print-area .p-group { font-size: 12pt; font-weight: 700; margin: 0 0 1.5mm; }
+    #print-area table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+    #print-area th, #print-area td { border: 1px solid #000; padding: 1mm 1.5mm; text-align: center; }
+    #print-area th:first-child, #print-area td:first-child { text-align: left; white-space: nowrap; }
+    #print-area thead th { background: #e5e7eb; }
+    #print-area tr.p-driver td { background: #fef9c3; }
+    #print-area tr.p-total td { font-weight: 700; }
+    #print-area td.p-note { text-align: left; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
 </style>
 </head>
 <body>
@@ -99,6 +124,8 @@
   <div id="sheets-container" style="display:none;"></div>
   <div id="empty-state" class="empty-state" style="display:none;">この日の表はまだありません。上の「＋ 新しい表を追加」から荷主を選んで作成してください。</div>
 </div>
+
+<div id="print-area"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/supabase.js"></script>
@@ -496,7 +523,10 @@
         '<div class="card sheet-card" data-sheet-id="' + sheet.id + '">' +
           '<div class="sheet-head">' +
             '<div class="name">' + esc(customerName) + "</div>" +
-            '<button class="del-link" data-delete-sheet="' + sheet.id + '">この表を削除</button>' +
+            '<div style="display:flex;gap:16px;align-items:center;">' +
+              '<button type="button" class="btn btn-orange" data-print-sheet="' + sheet.id + '">🖨 この配送メモを印刷する</button>' +
+              '<button class="del-link" data-delete-sheet="' + sheet.id + '">この表を削除</button>' +
+            "</div>" +
           "</div>" +
           assignBar +
           tabBar +
@@ -661,7 +691,81 @@
     await loadDate();
   }
 
+  function driverNameById(id) {
+    var d = driversMaster.find(function (x) { return x.id === id; });
+    return d ? d.name + (d.vehicle_no ? "（" + d.vehicle_no + "）" : "") : "";
+  }
+
+  // この荷主の配車メモをA4で印刷する（数量が入っている単価グループだけを出力）
+  function printSheet(sheetId) {
+    var sheet = sheets.find(function (s) { return s.id === sheetId; });
+    if (!sheet) return;
+    var customerName = sheet.customers ? sheet.customers.name : "(荷主未設定)";
+    var allCols = columnsBySheet[sheetId] || [];
+
+    var blocks = TABS.map(function (tab) {
+      var cols = allCols.filter(function (c) { return groupOfDestination(c.destination) === tab; });
+      if (cols.length === 0) return "";
+      var rowNames = rowNamesForSheet(sheetId, tab);
+      var rows = rowNames.map(function (name) {
+        var rowSum = 0, hasQty = false;
+        var cells = cols.map(function (c) {
+          var it = findItem(sheetId, name, c.destination);
+          if (it && it.quantity != null) { rowSum += Number(it.quantity); hasQty = true; return "<td>" + Number(it.quantity) + "</td>"; }
+          return "<td></td>";
+        }).join("");
+        if (!hasQty) return null;
+        var rate = findRate(sheetId, tab, name);
+        var unitPrice = rate && rate.unit_price != null ? Number(rate.unit_price) : null;
+        return "<tr><td>" + esc(name) + "</td><td>" + (unitPrice == null ? "" : unitPrice) + "</td>" + cells +
+          "<td>" + rowSum + "</td><td>" + yen((unitPrice || 0) * rowSum) + "</td></tr>";
+      }).filter(Boolean);
+      if (rows.length === 0) return "";
+
+      var driverRow = '<tr class="p-driver"><td>運転手</td><td></td>' +
+        cols.map(function (c) { return "<td>" + esc(driverNameById(c.driver_id) || "未定") + "</td>"; }).join("") +
+        "<td></td><td></td></tr>";
+      var grandQty = 0, grandAmount = 0;
+      var colSums = cols.map(function (c) {
+        var sum = 0;
+        rowNames.forEach(function (name) {
+          var it = findItem(sheetId, name, c.destination);
+          if (it && it.quantity != null) {
+            sum += Number(it.quantity);
+            var rate = findRate(sheetId, tab, name);
+            grandAmount += (rate && rate.unit_price != null ? Number(rate.unit_price) : 0) * Number(it.quantity);
+          }
+        });
+        grandQty += sum;
+        return "<td>" + sum + "</td>";
+      }).join("");
+      var totalRow = '<tr class="p-total"><td>個数縦合計</td><td></td>' + colSums + "<td>" + grandQty + "</td><td>" + yen(grandAmount) + "</td></tr>";
+      var block = findBlock(sheetId, tab);
+      var note = block && block.note ? block.note : "";
+      var noteRow = note ? '<tr><td>備考欄</td><td class="p-note" colspan="' + (cols.length + 3) + '">' + esc(note) + "</td></tr>" : "";
+
+      return '<div class="p-block"><div class="p-group">単価グループ：' + esc(tab) + "</div>" +
+        "<table><thead><tr><th>品名＼着地</th><th>単価</th>" +
+        cols.map(function (c) { return "<th>" + esc(c.destination) + "</th>"; }).join("") +
+        "<th>個数横合計</th><th>合計金額</th></tr></thead><tbody>" +
+        driverRow + rows.join("") + totalRow + noteRow + "</tbody></table></div>";
+    }).join("");
+
+    if (!blocks) { alert("この表にはまだ数量が入力されていないため、印刷する内容がありません。"); return; }
+
+    var now = new Date();
+    document.getElementById("print-area").innerHTML =
+      '<div class="p-title">配車メモ　' + esc(customerName) + "</div>" +
+      '<div class="p-sub">対象日：' + esc(todayLabel(dateKey())) + "　／　作成：" + esc(profile ? profile.name : "") +
+      "　／　印刷：" + now.getFullYear() + "/" + (now.getMonth() + 1) + "/" + now.getDate() + " " +
+      ("0" + now.getHours()).slice(-2) + ":" + ("0" + now.getMinutes()).slice(-2) + "</div>" + blocks;
+    window.print();
+  }
+
   async function onContainerClick(e) {
+    var printSheetId = e.target.getAttribute("data-print-sheet");
+    if (printSheetId) { printSheet(printSheetId); return; }
+
     var bulkSheetId = e.target.getAttribute("data-bulk-assign");
     if (bulkSheetId) { await onBulkAssign(bulkSheetId, e.target); return; }
 

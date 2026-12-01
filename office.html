@@ -32,7 +32,8 @@
     </div>
   </div>
 
-  <div class="notif-panel">
+  <!-- 運転手の割り当ては配車画面で行う運用のため、事務画面の割り当て欄は非表示（2026-12-02）。戻すときは style="display:none;" を外す -->
+  <div class="notif-panel" id="memo-panel" style="display:none;">
     <div class="notif-head">
       <h3>📋 未割当の配車メモ</h3>
       <button class="btn btn-primary" id="bulk-assign-btn" style="display:none;font-weight:700;">運転手が決まっている分をまとめて割り当てる</button>
