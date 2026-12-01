@@ -120,6 +120,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/supabase.js"></script>
+<script src="js/documents.js"></script>
 <script>
 (function () {
   "use strict";
@@ -502,6 +503,10 @@
     current.status = next;
     applyLock();
     await loadInvoices();
+    // 発行済みにした請求書は、書類として記録しておく
+    if (next === "issued") {
+      DocArchive.recordInvoice(current.id).catch(function (e) { console.warn("請求書の記録に失敗しました:", e); });
+    }
   }
 
   function applyLock() {

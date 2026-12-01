@@ -12,6 +12,7 @@
   <h1>🏢 事務局ダッシュボード</h1>
   <nav>
     <a class="btn btn-light" href="invoices.html">🧾 請求書作成</a>
+    <a class="btn btn-light" href="docs.html">🗂 書類の保管・バックアップ</a>
     <a class="btn btn-light" href="drivers.html">運転手<span class="btn-sub">を追加/削除する</span></a>
     <a class="btn btn-light" href="rates.html">単価マスタ管理</a>
     <button class="btn btn-small" id="logout-btn">ログアウト</button>
@@ -81,6 +82,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/supabase.js"></script>
 <script src="js/assign.js"></script>
+<script src="js/documents.js"></script>
 <script>
 (function () {
   "use strict";
@@ -134,6 +136,11 @@
 
     subscribeRealtime();
     await loadData();
+
+    // 配車メモ・請求書の自動記録（裏で実行。失敗しても画面には影響させない）
+    DocArchive.autoSync().then(function (r) {
+      if (r.errors.length) console.warn("書類の自動記録で失敗したもの:", r.errors);
+    }, function (e) { console.warn("書類の自動記録に失敗しました:", e); });
   }
 
   function subscribeRealtime() {

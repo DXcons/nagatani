@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>書類の保管・バックアップ｜株式会社ながたに</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  .usage-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
+  .usage-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; }
+  .usage-head .label { color: #475569; }
+  .usage-head .remain { font-weight: 700; font-size: 22px; }
+  .usage-head .remain small { font-weight: 400; font-size: 17px; color: #475569; margin-left: 6px; }
+  .usage-bar { height: 14px; background: #e2e8f0; border-radius: 999px; margin: 12px 0 8px; overflow: hidden; }
+  .usage-bar div { height: 100%; min-width: 14px; background: #2563eb; border-radius: 999px; }
+  .usage-bar div.warn { background: #f59e0b; }
+  .usage-bar div.danger { background: #dc2626; }
+  .usage-note { color: #475569; font-size: 17px; }
+
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .actions .btn { font-weight: 700; }
+  .btn-orange { background: #f97316; color: #fff; border-color: #ea580c; }
+  .btn-orange:hover { background: #ea580c; }
+  .status-line { margin-top: 10px; color: #475569; font-size: 18px; min-height: 1.4em; }
+  .rule-list { margin: 12px 0 0; padding-left: 22px; color: #475569; font-size: 17px; line-height: 1.6; }
+  .alert-box { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+  .error-box { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+
+  .filter-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .filter-bar select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 20px; }
+  .doc-table td { vertical-align: top; }
+  .doc-btn {
+    display: inline-block; margin: 2px 6px 4px 0; padding: 5px 12px; border-radius: 8px; cursor: pointer;
+    font-family: inherit; font-size: 18px; font-weight: 700; border: 1px solid;
+  }
+  .doc-btn.memo { background: #eff6ff; color: #1e40af; border-color: #93c5fd; }
+  .doc-btn.invoice { background: #f0fdf4; color: #166534; border-color: #86efac; }
+  .doc-btn:hover { filter: brightness(.95); }
+  .doc-gone { display: inline-block; margin: 2px 6px 4px 0; color: #94a3b8; font-size: 17px; text-decoration: line-through; }
+  .chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 17px; white-space: nowrap; }
+  .chip.ok { background: #dcfce7; color: #166534; }
+  .chip.no { background: #ffedd5; color: #9a3412; }
+  .chip.part { background: #fef9c3; color: #854d0e; }
+  .chip.gone { background: #f1f5f9; color: #64748b; }
+  .sub { color: #64748b; font-size: 16px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>🗂 書類の保管・バックアップ</h1>
+  <nav>
+    <a class="btn btn-small" href="office.html">← ダッシュボードに戻る</a>
+    <button class="btn btn-small" id="logout-btn">ログアウト</button>
+  </nav>
+</header>
+
+<div class="container">
+  <div id="error-box" class="error-box" style="display:none;"></div>
+
+  <div class="usage-card">
+    <div class="usage-head">
+      <span class="label">保存容量の使用状況（無料枠）</span>
+      <span class="remain" id="usage-remain">-</span>
+    </div>
+    <div class="usage-bar"><div id="usage-fill" style="width:0%;"></div></div>
+    <div class="usage-note" id="usage-note"></div>
+  </div>
+
+  <div id="alert-box" class="alert-box" style="display:none;"></div>
+
+  <div class="card" style="margin-bottom:18px;">
+    <div class="actions">
+      <button class="btn btn-orange" id="zip-pending-btn">⬇ 未バックアップの書類をZIPでダウンロード</button>
+      <button class="btn" id="zip-year-btn">⬇ 表示中の年をまとめてZIPでダウンロード</button>
+      <button class="btn" id="sync-btn">🔄 今すぐ記録を更新</button>
+    </div>
+    <div class="status-line" id="status-line"></div>
+    <ul class="rule-list">
+      <li>配車メモ（荷主ごとの表）と、「発行済み」にした請求書は、事務画面を開いたときに自動で記録されます。直近2か月分は、あとで内容が変わると記録し直します（その場合は「未バックアップ」に戻ります）。</li>
+      <li>ZIPをダウンロードすると「バックアップ済み」になります。ZIPは社内のパソコンや外付けHDDなどに保管してください。</li>
+      <li>バックアップ済みで、日付から7年（帳簿書類の法定保存期間）を過ぎた書類は、容量をあけるためアプリから自動で削除されます（一覧には「削除済み」として残ります）。未バックアップの書類は削除されません。</li>
+    </ul>
+  </div>
+
+  <div class="filter-bar">
+    <label>表示する年 <select id="year-select"></select></label>
+    <span class="sub" id="count-label"></span>
+  </div>
+  <div id="loading" class="loading-state">読み込み中...</div>
+  <div class="table-wrap" id="table-wrap" style="display:none;">
+    <table class="doc-table">
+      <thead><tr>
+        <th style="width:230px;">日付</th>
+        <th>配車メモ</th>
+        <th>請求書</th>
+        <th style="width:150px;">バックアップ</th>
+        <th style="width:190px;">自動削除日</th>
+      </tr></thead>
+      <tbody id="doc-body"></tbody>
+    </table>
+    <div id="empty-state" class="empty-state" style="display:none;">この年の書類はまだありません。</div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="js/supabase.js"></script>
+<script src="js/documents.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var docs = [];
+  var docById = {};
+  var busy = false;
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function mb(bytes) { return (bytes / 1024 / 1024).toFixed(1); }
+  function dateLabel(s) {
+    return new Date(s + "T00:00:00").toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+  }
+  function setStatus(msg) { document.getElementById("status-line").textContent = msg || ""; }
+
+  async function init() {
+    var profile = await requireProfile("office");
+    if (!profile) return;
+    document.getElementById("logout-btn").addEventListener("click", signOut);
+    document.getElementById("year-select").addEventListener("change", renderTable);
+    document.getElementById("doc-body").addEventListener("click", onTableClick);
+    document.getElementById("sync-btn").addEventListener("click", function () { runSync(true); });
+    document.getElementById("zip-pending-btn").addEventListener("click", zipPending);
+    document.getElementById("zip-year-btn").addEventListener("click", zipYear);
+
+    await reload();
+    await runSync(false);
+  }
+
+  async function reload() {
+    try {
+      docs = await DocArchive.listDocs();
+    } catch (e) {
+      showSetupError(e);
+      return false;
+    }
+    docById = {};
+    docs.forEach(function (d) { docById[d.id] = d; });
+    renderUsage();
+    renderAlert();
+    renderYearSelect();
+    renderTable();
+    document.getElementById("loading").style.display = "none";
+    document.getElementById("table-wrap").style.display = "block";
+    return true;
+  }
+
+  function showSetupError(e) {
+    var box = document.getElementById("error-box");
+    box.style.display = "block";
+    box.innerHTML = "書類の保管機能の準備ができていません（データベースの設定が未適用の可能性があります）。<br>" +
+      '<span class="sub">' + esc(e && e.message) + "</span>";
+    document.getElementById("loading").style.display = "none";
+  }
+
+  async function runSync(manual) {
+    if (busy) return;
+    busy = true;
+    document.getElementById("sync-btn").disabled = true;
+    setStatus("記録を確認中…");
+    try {
+      var r = await DocArchive.autoSync(setStatus);
+      var parts = [];
+      if (r.created) parts.push("新しく記録 " + r.created + " 件");
+      if (r.updated) parts.push("記録し直し " + r.updated + " 件");
+      if (r.purged) parts.push("古い書類を削除 " + r.purged + " 件");
+      setStatus(parts.length ? "✅ " + parts.join("・") : (manual ? "✅ 記録は最新です" : ""));
+      if (r.errors.length) alert("記録できなかったものがあります：\n" + r.errors.slice(0, 10).join("\n"));
+      if (parts.length) await reload();
+    } catch (e) {
+      setStatus("");
+      showSetupError(e);
+    }
+    document.getElementById("sync-btn").disabled = false;
+    busy = false;
+  }
+
+  function liveDocs() { return docs.filter(function (d) { return !d.deleted_at; }); }
+
+  function renderUsage() {
+    var live = liveDocs();
+    var sum = function (type) {
+      return live.filter(function (d) { return !type || d.doc_type === type; })
+        .reduce(function (s, d) { return s + Number(d.size_bytes || 0); }, 0);
+    };
+    var used = sum(null);
+    var quota = DocArchive.QUOTA_MB * 1024 * 1024;
+    var pct = used / quota * 100;
+    document.getElementById("usage-remain").innerHTML =
+      "残り 約" + mb(quota - used) + " MB<small>（使用 約" + mb(used) + " MB ／ " + DocArchive.QUOTA_MB.toFixed(1) + " MB・" +
+      (pct < 1 && used > 0 ? "1%未満" : Math.round(pct) + "%") + "）</small>";
+    var fill = document.getElementById("usage-fill");
+    fill.style.width = Math.min(100, pct) + "%";
+    fill.className = pct >= 95 ? "danger" : pct >= 80 ? "warn" : "";
+    document.getElementById("usage-note").textContent =
+      "内訳：配車メモ 約" + mb(sum("memo")) + " MB・請求書 約" + mb(sum("invoice")) + " MB（" + live.length + " 件）。ファイルの大きさからの概算です。";
+  }
+
+  function renderAlert() {
+    var pending = liveDocs().filter(function (d) { return !d.backed_up_at; });
+    var overdue = pending.filter(function (d) { return DocArchive.isExpired(d.doc_date); });
+    var btn = document.getElementById("zip-pending-btn");
+    btn.textContent = "⬇ 未バックアップの書類をZIPでダウンロード（" + pending.length + "件）";
+    btn.disabled = pending.length === 0;
+    var box = document.getElementById("alert-box");
+    if (overdue.length) {
+      box.style.display = "block";
+      box.textContent = "⚠ 保存期間（7年）を過ぎた書類が " + overdue.length + " 件ありますが、未バックアップのため削除されていません。ZIPでダウンロードすると、次回から自動で削除されます。";
+    } else {
+      box.style.display = "none";
+    }
+  }
+
+  function renderYearSelect() {
+    var sel = document.getElementById("year-select");
+    var current = sel.value;
+    var years = {};
+    years[DocArchive.today().slice(0, 4)] = true;
+    docs.forEach(function (d) { years[d.doc_date.slice(0, 4)] = true; });
+    var list = Object.keys(years).sort().reverse();
+    sel.innerHTML = list.map(function (y) { return '<option value="' + y + '">' + y + "年</option>"; }).join("") +
+      '<option value="all">すべて</option>';
+    sel.value = current && (current === "all" || years[current]) ? current : list[0];
+  }
+
+  function docsOfYear() {
+    var y = document.getElementById("year-select").value;
+    return y === "all" ? docs : docs.filter(function (d) { return d.doc_date.slice(0, 4) === y; });
+  }
+
+  function docButton(d) {
+    var label = d.doc_type === "memo" ? (d.customer_name || "荷主未設定") : d.title.replace(/^請求書\s*/, "");
+    if (d.deleted_at) return '<span class="doc-gone" title="バックアップ済み・削除済み">' + esc(label) + "</span>";
+    var mark = d.backed_up_at ? "" : " ●";
+    return '<button type="button" class="doc-btn ' + d.doc_type + '" data-open="' + d.id + '" title="' +
+      (d.backed_up_at ? "バックアップ済み" : "未バックアップ") + "／記録：" + esc(new Date(d.recorded_at).toLocaleString("ja-JP")) + '">' +
+      esc(label) + mark + "</button>";
+  }
+
+  function renderTable() {
+    var list = docsOfYear();
+    var byDate = {};
+    list.forEach(function (d) { (byDate[d.doc_date] = byDate[d.doc_date] || []).push(d); });
+    var dates = Object.keys(byDate).sort().reverse();
+    document.getElementById("count-label").textContent = list.length + " 件（" + dates.length + " 日分）　● は未バックアップ";
+    document.getElementById("empty-state").style.display = dates.length ? "none" : "block";
+
+    document.getElementById("doc-body").innerHTML = dates.map(function (date) {
+      var ds = byDate[date].sort(function (a, b) { return (a.customer_name || "").localeCompare(b.customer_name || "", "ja"); });
+      var memos = ds.filter(function (d) { return d.doc_type === "memo"; });
+      var invs = ds.filter(function (d) { return d.doc_type === "invoice"; });
+      var live = ds.filter(function (d) { return !d.deleted_at; });
+      var backed = live.filter(function (d) { return d.backed_up_at; });
+
+      var backupCell, deleteCell;
+      var delDate = DocArchive.slash(DocArchive.deleteDateOf(date));
+      if (live.length === 0) {
+        backupCell = '<span class="chip gone">削除済み</span>';
+        deleteCell = '<span class="sub">削除済み</span>';
+      } else if (backed.length === live.length) {
+        var last = backed.map(function (d) { return d.backed_up_at; }).sort().pop();
+        backupCell = '<span class="chip ok">✅ 済み</span><div class="sub">' + new Date(last).toLocaleDateString("ja-JP") + "</div>";
+        deleteCell = delDate;
+      } else {
+        backupCell = backed.length ? '<span class="chip part">一部未</span>' : '<span class="chip no">未</span>';
+        deleteCell = delDate + '<div class="sub">（バックアップ後に削除）</div>';
+      }
+      return "<tr>" +
+        "<td>" + esc(dateLabel(date)) + "</td>" +
+        "<td>" + (memos.map(docButton).join("") || '<span class="sub">-</span>') + "</td>" +
+        "<td>" + (invs.map(docButton).join("") || '<span class="sub">-</span>') + "</td>" +
+        "<td>" + backupCell + "</td>" +
+        "<td>" + deleteCell + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  function onTableClick(e) {
+    var btn = e.target.closest("[data-open]");
+    if (!btn) return;
+    var d = docById[btn.getAttribute("data-open")];
+    if (d) DocArchive.openDoc(d);
+  }
+
+  function stamp() {
+    var d = new Date();
+    return d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0");
+  }
+
+  async function doZip(targets, zipName, what) {
+    if (busy) return;
+    var live = targets.filter(function (d) { return !d.deleted_at; });
+    if (live.length === 0) { alert("ダウンロードできる書類がありません。"); return; }
+    if (!confirm(what + "（" + live.length + " 件）をZIPファイルにまとめてダウンロードします。\n" +
+      "ダウンロードした書類は「バックアップ済み」になります。ZIPファイルは社内のパソコンなどに必ず保管してください。\nよろしいですか？")) return;
+    busy = true;
+    document.querySelectorAll(".actions .btn").forEach(function (b) { b.disabled = true; });
+    try {
+      var r = await DocArchive.downloadZip(live, zipName, setStatus);
+      setStatus("✅ " + r.count + " 件をZIP（約" + mb(r.bytes) + " MB）でダウンロードしました：" + zipName);
+    } catch (e) {
+      setStatus("");
+      alert("ZIPの作成に失敗しました: " + e.message);
+    }
+    busy = false;
+    document.querySelectorAll(".actions .btn").forEach(function (b) { b.disabled = false; });
+    await reload();
+  }
+
+  function zipPending() {
+    var pending = liveDocs().filter(function (d) { return !d.backed_up_at; });
+    doZip(pending, "ながたに_書類バックアップ_未バックアップ分_" + stamp() + ".zip", "未バックアップの書類");
+  }
+
+  function zipYear() {
+    var y = document.getElementById("year-select").value;
+    var label = y === "all" ? "すべての書類" : y + "年の書類";
+    doZip(docsOfYear(), "ながたに_書類バックアップ_" + (y === "all" ? "全期間" : y + "年") + "_" + stamp() + ".zip", label);
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
