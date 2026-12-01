@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ドライバーの運転実績｜株式会社ながたに</title>
+<link rel="stylesheet" href="css/style.css">
+<style>
+  .range-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+  .range-bar input[type="date"] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 20px; }
+  .range-bar .range-label { font-weight: 700; }
+  .log-table th, .log-table td { vertical-align: top; font-size: 17px; }
+  .log-table thead th { text-align: center; }
+  .log-table th.today { background: #fef3c7; }
+  .log-table th:first-child, .log-table td:first-child {
+    position: sticky; left: 0; z-index: 2; background: #fff; white-space: nowrap; font-weight: 700; font-size: 19px;
+    box-shadow: 3px 0 0 #94a3b8;
+  }
+  .log-table thead th:first-child { background: #f1f5f9; z-index: 3; }
+  .log-table td { min-width: 130px; }
+  .log-table tr.kind-row td { background: #f8fafc; color: #475569; font-weight: 700; font-size: 17px; }
+  .job { border-radius: 8px; padding: 4px 8px; margin-bottom: 5px; border: 1px solid; }
+  .job .cust { font-weight: 700; }
+  .job .grp { font-weight: 700; margin-left: 4px; }
+  .job .dest { font-size: 14px; color: #475569; }
+  .g200 { background: #dbeafe; border-color: #93c5fd; }
+  .g250 { background: #dcfce7; border-color: #86efac; }
+  .g280 { background: #fef3c7; border-color: #fcd34d; }
+  .g380 { background: #fce7f3; border-color: #f9a8d4; }
+  .gother { background: #f1f5f9; border-color: #cbd5e1; }
+  .none { color: #cbd5e1; }
+  .days { text-align: center; }
+  .legend { color: #64748b; font-size: 17px; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>🚚 ドライバーの運転実績</h1>
+  <nav>
+    <a class="btn btn-small" href="haisya.html">← 配車メモに戻る</a>
+    <button class="btn btn-small" id="logout-btn">ログアウト</button>
+  </nav>
+</header>
+
+<div class="container">
+  <div class="range-bar">
+    <button class="btn btn-small" id="prev-btn">◀ 前の週</button>
+    <label>最終日 <input type="date" id="end-date"></label>
+    <button class="btn btn-small" id="next-btn">次の週 ▶</button>
+    <button class="btn btn-small" id="today-btn">今日まで</button>
+    <span class="range-label" id="range-label"></span>
+  </div>
+
+  <div id="loading" class="loading-state">読み込み中...</div>
+  <div class="table-wrap" id="table-wrap" style="display:none;">
+    <table class="log-table">
+      <thead id="log-head"></thead>
+      <tbody id="log-body"></tbody>
+    </table>
+  </div>
+  <div class="legend">配車メモの「🚚 運転手」の行で選んだ運転手を、日付ごとに表示しています（荷主・単価グループ・着地・個数）。</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/supabase.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var TABS = ["200円", "250円", "280円", "380円", "その他"];
+  var GROUP_CLASS = { "200円": "g200", "250円": "g250", "280円": "g280", "380円": "g380", "その他": "gother" };
+  var drivers = [];
+  var destGroup = {};
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function ymd(d) {
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  }
+  function addDays(s, n) {
+    var p = s.split("-").map(Number);
+    return ymd(new Date(p[0], p[1] - 1, p[2] + n));
+  }
+  function shortLabel(s) {
+    var d = new Date(s + "T00:00:00");
+    return (d.getMonth() + 1) + "/" + d.getDate() + "（" + "日月火水木金土"[d.getDay()] + "）";
+  }
+  function groupOf(dest) { var g = destGroup[dest]; return TABS.indexOf(g) !== -1 ? g : "その他"; }
+
+  async function init() {
+    var profile = await requireProfileIn(["haisya", "office"]);
+    if (!profile) return;
+    document.getElementById("logout-btn").addEventListener("click", signOut);
+    document.getElementById("end-date").value = todayKey();
+    document.getElementById("end-date").addEventListener("change", load);
+    document.getElementById("prev-btn").addEventListener("click", function () { shift(-7); });
+    document.getElementById("next-btn").addEventListener("click", function () { shift(7); });
+    document.getElementById("today-btn").addEventListener("click", function () {
+      document.getElementById("end-date").value = todayKey(); load();
+    });
+
+    var [{ data: driverRows }, { data: destRows }] = await Promise.all([
+      supabaseClient.from("drivers").select("*").order("kind").order("sort_order").order("name"),
+      supabaseClient.from("destinations").select("name, rate_group")
+    ]);
+    drivers = driverRows || [];
+    (destRows || []).forEach(function (d) { destGroup[d.name] = d.rate_group; });
+    await load();
+  }
+
+  function shift(n) {
+    var el = document.getElementById("end-date");
+    el.value = addDays(el.value || todayKey(), n);
+    load();
+  }
+
+  async function load() {
+    var end = document.getElementById("end-date").value || todayKey();
+    var start = addDays(end, -6);
+    var dates = [];
+    for (var i = 0; i < 7; i++) dates.push(addDays(start, i));
+    document.getElementById("range-label").textContent = shortLabel(start) + " 〜 " + shortLabel(end) + " の7日間";
+    document.getElementById("loading").style.display = "block";
+
+    var { data: sheets, error } = await supabaseClient.from("memo_sheets")
+      .select("id, memo_date, customer_id, customers(name)")
+      .gte("memo_date", start).lte("memo_date", end);
+    if (error) { document.getElementById("loading").textContent = "読み込みに失敗しました: " + error.message; return; }
+    sheets = sheets || [];
+    var cols = [], items = [];
+    if (sheets.length) {
+      var ids = sheets.map(function (s) { return s.id; });
+      var [{ data: colRows, error: e1 }, { data: itemRows, error: e2 }] = await Promise.all([
+        supabaseClient.from("memo_sheet_columns").select("sheet_id, destination, driver_id, sort_order").in("sheet_id", ids).not("driver_id", "is", null),
+        supabaseClient.from("dispatch_memo_items").select("memo_sheet_id, destination, quantity").in("memo_sheet_id", ids).limit(10000)
+      ]);
+      if (e1 || e2) { document.getElementById("loading").textContent = "読み込みに失敗しました: " + (e1 || e2).message; return; }
+      cols = colRows || [];
+      items = itemRows || [];
+    }
+
+    // 個数：表×着地ごとの合計
+    var qty = {};
+    items.forEach(function (it) {
+      var k = it.memo_sheet_id + "|" + it.destination;
+      qty[k] = (qty[k] || 0) + Number(it.quantity || 0);
+    });
+    var sheetById = {};
+    sheets.forEach(function (s) { sheetById[s.id] = s; });
+
+    // 運転手 → 日付 → 「荷主＋単価グループ」ごとのまとまり
+    var work = {};
+    cols.sort(function (a, b) { return (a.sort_order || 0) - (b.sort_order || 0); }).forEach(function (c) {
+      var s = sheetById[c.sheet_id];
+      if (!s) return;
+      var cust = s.customers ? s.customers.name : "(荷主未設定)";
+      var grp = groupOf(c.destination);
+      var byDate = (work[c.driver_id] = work[c.driver_id] || {});
+      var list = (byDate[s.memo_date] = byDate[s.memo_date] || []);
+      var key = cust + "|" + grp;
+      var job = list.find(function (j) { return j.key === key; });
+      if (!job) { job = { key: key, cust: cust, grp: grp, dests: [], qty: 0 }; list.push(job); }
+      job.dests.push(c.destination);
+      job.qty += qty[c.sheet_id + "|" + c.destination] || 0;
+    });
+
+    // 表示する運転手：有効な人全員 ＋ 期間中に仕事があった人（無効にした人も含む）
+    var shown = drivers.filter(function (d) { return d.active || work[d.id]; });
+    var today = todayKey();
+    document.getElementById("log-head").innerHTML = "<tr><th>運転手</th>" +
+      dates.map(function (d) { return '<th class="' + (d === today ? "today" : "") + '">' + shortLabel(d) + "</th>"; }).join("") +
+      "<th>運転した日数</th></tr>";
+
+    var body = "";
+    ["社員", "下請け"].forEach(function (kind) {
+      var list = shown.filter(function (d) { return (d.kind || "社員") === kind; });
+      if (!list.length) return;
+      body += '<tr class="kind-row"><td>' + kind + '</td><td colspan="' + (dates.length + 1) + '"></td></tr>';
+      list.forEach(function (d) {
+        var byDate = work[d.id] || {};
+        var days = 0;
+        var cells = dates.map(function (date) {
+          var jobs = byDate[date];
+          if (!jobs || !jobs.length) return '<td class="none">-</td>';
+          days++;
+          return "<td>" + jobs.sort(function (a, b) { return TABS.indexOf(a.grp) - TABS.indexOf(b.grp); }).map(function (j) {
+            return '<div class="job ' + GROUP_CLASS[j.grp] + '"><span class="cust">' + esc(j.cust) + '</span><span class="grp">' + esc(j.grp) + "</span>" +
+              '<div class="dest">' + esc(j.dests.join("・")) + (j.qty ? "　" + j.qty + "個" : "") + "</div></div>";
+          }).join("") + "</td>";
+        }).join("");
+        body += "<tr><td>" + esc(d.name) + (d.vehicle_no ? '<div class="dest">' + esc(d.vehicle_no) + "</div>" : "") + "</td>" +
+          cells + '<td class="days">' + days + " 日</td></tr>";
+      });
+    });
+    if (!body) body = '<tr><td colspan="' + (dates.length + 2) + '" class="empty-state">運転手が登録されていません。</td></tr>';
+    document.getElementById("log-body").innerHTML = body;
+    document.getElementById("loading").style.display = "none";
+    document.getElementById("table-wrap").style.display = "block";
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
