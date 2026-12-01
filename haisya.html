@@ -511,8 +511,9 @@
       var readyCount = sheetItems.filter(function (it) { return !it.assigned && it.planned_driver_id; }).length;
       var pendingCount = sheetItems.filter(function (it) { return !it.assigned && !it.planned_driver_id; }).length;
       var assignedCount = sheetItems.filter(function (it) { return it.assigned; }).length;
+      // 割り当て機能は使わない運用のため非表示（2026-12-02）。戻すときは style="display:none;" を外す
       var assignBar =
-        '<div class="assign-bar">' +
+        '<div class="assign-bar" style="display:none;">' +
           '<button type="button" class="btn btn-primary" data-bulk-assign="' + sheet.id + '"' + (readyCount ? "" : " disabled") + ">" +
             "運転手が決まっている分を割り当てる（" + readyCount + "件）</button>" +
           '<span class="assign-status">運転手未定 ' + pendingCount + "件 ／ " +
