@@ -69,7 +69,8 @@ function addAdminSwitcher(profile) {
   const wrap = document.createElement("span");
   wrap.setAttribute("data-admin-switcher", "1");
   wrap.style.cssText = "display:inline-flex;flex-wrap:wrap;gap:8px;padding-right:10px;margin-right:2px;border-right:2px solid #e2e8f0;";
-  [["driver.html", "🚚 ドライバー"], ["haisya.html", "📋 配車"], ["office.html", "🏢 事務"]].forEach(function (p) {
+  // ドライバー画面は当面使わないため切り替えボタンから外す（2026-12-02）。戻すときは ["driver.html", "🚚 ドライバー"] を先頭に足す
+  [["haisya.html", "📋 配車"], ["office.html", "🏢 事務"]].forEach(function (p) {
     const a = document.createElement("a");
     a.className = "btn admin-switch" + (location.pathname.endsWith("/" + p[0]) ? " is-current" : "");
     a.href = p[0];
