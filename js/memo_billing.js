@@ -31,7 +31,7 @@ var MemoBilling = (function () {
 
     var res = await Promise.all([
       supabaseClient.from("memo_sheet_rates").select("sheet_id, rate_group, item_name, unit_price").in("sheet_id", sheetIds).limit(10000),
-      supabaseClient.from("memo_sheet_columns").select("sheet_id, destination, driver_id").in("sheet_id", sheetIds).limit(10000),
+      supabaseClient.from("memo_sheet_columns").select("sheet_id, destination, driver_id, sort_order").in("sheet_id", sheetIds).limit(10000),
       // select("*")：請求書用の名前（invoice_name）の列がまだないデータベースでも読めるように
       supabaseClient.from("destinations").select("*"),
       supabaseClient.from("box_types").select("*"),
@@ -50,8 +50,25 @@ var MemoBilling = (function () {
 
     var rateMap = {};
     rates.forEach(function (r) { if (r.unit_price != null) rateMap[r.sheet_id + "|" + r.rate_group + "|" + r.item_name] = Number(r.unit_price); });
-    var colDriver = {};
-    cols.forEach(function (c) { if (c.driver_id) colDriver[c.sheet_id + "|" + c.destination] = c.driver_id; });
+    var colDriver = {}, colOrder = {};
+    cols.forEach(function (c) {
+      if (c.driver_id) colDriver[c.sheet_id + "|" + c.destination] = c.driver_id;
+      colOrder[c.sheet_id + "|" + c.destination] = c.sort_order || 0;
+    });
+    var boxOrder = {};
+    boxes.forEach(function (b, i) { boxOrder[b.name] = b.sort_order != null ? b.sort_order : i; });
+
+    // 並び順：日付 → 単価グループ（今の請求書と同じ 380→280→200→250→その他）→ 表の列の順 → 品名リストの順
+    var GROUP_ORDER = ["380円", "280円", "200円", "250円", "その他"];
+    items.sort(function (a, b) {
+      if (a.memo_date !== b.memo_date) return a.memo_date < b.memo_date ? -1 : 1;
+      var ga = GROUP_ORDER.indexOf(groupOf(a.destination)), gb = GROUP_ORDER.indexOf(groupOf(b.destination));
+      if (ga !== gb) return ga - gb;
+      var ca = colOrder[a.memo_sheet_id + "|" + a.destination] || 0, cb = colOrder[b.memo_sheet_id + "|" + b.destination] || 0;
+      if (ca !== cb) return ca - cb;
+      if (a.destination !== b.destination) return a.destination < b.destination ? -1 : 1;
+      return (boxOrder[a.item_name] == null ? 999 : boxOrder[a.item_name]) - (boxOrder[b.item_name] == null ? 999 : boxOrder[b.item_name]);
+    });
 
     return items.map(function (it) {
       var dest = destInv[it.destination] || it.destination;
