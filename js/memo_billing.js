@@ -32,8 +32,9 @@ var MemoBilling = (function () {
     var res = await Promise.all([
       supabaseClient.from("memo_sheet_rates").select("sheet_id, rate_group, item_name, unit_price").in("sheet_id", sheetIds).limit(10000),
       supabaseClient.from("memo_sheet_columns").select("sheet_id, destination, driver_id").in("sheet_id", sheetIds).limit(10000),
-      supabaseClient.from("destinations").select("name, rate_group, invoice_name"),
-      supabaseClient.from("box_types").select("name, invoice_name"),
+      // select("*")：請求書用の名前（invoice_name）の列がまだないデータベースでも読めるように
+      supabaseClient.from("destinations").select("*"),
+      supabaseClient.from("box_types").select("*"),
       supabaseClient.from("rate_items").select("customer_id, destination, item_name, unit_price"),
       supabaseClient.from("drivers").select("id, name, vehicle_no")
     ]);
