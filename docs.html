@@ -83,6 +83,19 @@
     </ul>
   </div>
 
+  <div class="card" style="margin-bottom:18px;">
+    <div class="section-title" style="margin-top:0;">💾 データ（元の表）のバックアップ</div>
+    <div class="actions">
+      <button class="btn btn-orange" id="data-backup-btn">⬇ すべてのデータをZIP（CSV）でダウンロード</button>
+      <span class="sub" id="data-backup-last"></span>
+    </div>
+    <div class="status-line" id="data-status-line"></div>
+    <ul class="rule-list">
+      <li>荷主・配送先・運転手・単価・配車メモ・請求書などの「元のデータ」を、表ごとのCSV（Excelで開けます）にまとめて保存します。上の「書類」は見た目どおりの控え、こちらはアプリを元に戻すためのデータです。</li>
+      <li>今の無料プランでは、データベースの自動バックアップがありません。<b>月に1回</b>（月末の請求書を発行したあとなど）、ダウンロードして社内のパソコンや外付けHDDに保管してください。</li>
+    </ul>
+  </div>
+
   <div class="filter-bar">
     <label>表示する年 <select id="year-select"></select></label>
     <span class="sub" id="count-label"></span>
@@ -107,6 +120,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="js/supabase.js"></script>
 <script src="js/documents.js"></script>
+<script src="js/data_backup.js"></script>
 <script>
 (function () {
   "use strict";
@@ -133,6 +147,8 @@
     document.getElementById("sync-btn").addEventListener("click", function () { runSync(true); });
     document.getElementById("zip-pending-btn").addEventListener("click", zipPending);
     document.getElementById("zip-year-btn").addEventListener("click", zipYear);
+    document.getElementById("data-backup-btn").addEventListener("click", dataBackup);
+    renderDataBackupLast();
 
     await reload();
     await runSync(false);
@@ -327,6 +343,35 @@
     var y = document.getElementById("year-select").value;
     var label = y === "all" ? "すべての書類" : y + "年の書類";
     doZip(docsOfYear(), "ながたに_書類バックアップ_" + (y === "all" ? "全期間" : y + "年") + "_" + stamp() + ".zip", label);
+  }
+
+  function renderDataBackupLast() {
+    var last = DataBackup.lastBackupAt();
+    var el = document.getElementById("data-backup-last");
+    if (!last) { el.textContent = "このパソコンではまだ保存していません"; el.style.color = "#9a3412"; return; }
+    var days = Math.floor((Date.now() - last.getTime()) / 86400000);
+    el.textContent = "このパソコンで最後に保存：" + last.toLocaleDateString("ja-JP") + "（" + (days === 0 ? "今日" : days + "日前") + "）" +
+      (days > 31 ? "　⚠ 1か月以上たっています" : "");
+    el.style.color = days > 31 ? "#9a3412" : "";
+  }
+
+  async function dataBackup() {
+    if (busy) return;
+    busy = true;
+    var btn = document.getElementById("data-backup-btn");
+    btn.disabled = true;
+    var line = document.getElementById("data-status-line");
+    try {
+      var r = await DataBackup.download(function (m) { line.textContent = m; });
+      line.textContent = "✅ " + r.tables + " 個の表をZIP（約" + mb(r.bytes) + " MB）でダウンロードしました：" + r.fileName;
+      if (r.errors.length) alert("読み込めなかった表があります（ZIPには入っていません）：\n" + r.errors.join("\n"));
+      renderDataBackupLast();
+    } catch (e) {
+      line.textContent = "";
+      alert("データのバックアップに失敗しました: " + (e && e.message));
+    }
+    btn.disabled = false;
+    busy = false;
   }
 
   init();

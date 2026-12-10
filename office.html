@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>事務局ダッシュボード｜株式会社ながたに</title>
 <link rel="stylesheet" href="css/style.css">
+<style>
+  .badge-memo { background: #ede9fe; color: #5b21b6; }
+</style>
 </head>
 <body>
 
@@ -73,7 +76,7 @@
         </thead>
         <tbody id="rows-body"></tbody>
       </table>
-      <div id="empty-state" class="empty-state" style="display:none;">この日の配車日報はまだありません。</div>
+      <div id="empty-state" class="empty-state" style="display:none;">この日の配車メモ・配車日報はまだありません。</div>
     </div>
     <div style="margin-top:14px;color:#64748b;font-size: 20px;" id="total-label"></div>
   </div>
@@ -83,12 +86,14 @@
 <script src="js/supabase.js"></script>
 <script src="js/assign.js"></script>
 <script src="js/documents.js"></script>
+<script src="js/memo_billing.js"></script>
 <script>
 (function () {
   "use strict";
 
   var profile = null;
   var rows = [];
+  var memoLines = [];   // 配車メモに入力された個数（割り当てていない分）→ そのまま請求書に入る
   var pendingMemos = [];
   var drivers = [];
   var rateItems = [];
@@ -185,6 +190,12 @@
 
     rows = data || [];
     pendingMemos = memoData || [];
+    try {
+      memoLines = await MemoBilling.load({ from: dateKey, to: dateKey });
+    } catch (e) {
+      console.error("配車メモの取得に失敗しました:", e);
+      memoLines = [];
+    }
     renderMemoPanel();
     renderFeed();
     renderTable();
@@ -300,7 +311,7 @@
   function renderTable() {
     var tbody = document.getElementById("rows-body");
     var emptyEl = document.getElementById("empty-state");
-    if (rows.length === 0) {
+    if (rows.length === 0 && memoLines.length === 0) {
       tbody.innerHTML = "";
       emptyEl.style.display = "block";
       document.getElementById("total-label").textContent = "";
@@ -343,7 +354,37 @@
       );
     }).join("");
 
-    document.getElementById("total-label").textContent = "この日の合計: " + yen(total) + "（" + rows.length + "件）";
+    // 配車メモの個数（運転手順 → 入力順）
+    var memoSorted = memoLines.slice().sort(function (a, b) {
+      if (a.driver_name !== b.driver_name) return (a.driver_name || "ん") < (b.driver_name || "ん") ? -1 : 1;
+      return 0;
+    });
+    var noPrice = 0;
+    tbody.innerHTML += memoSorted.map(function (m) {
+      total += Number(m.amount || 0);
+      if (m.unit_price == null) noPrice++;
+      return (
+        '<tr class="memo-row"' + (m.unit_price == null ? ' style="background:#fef2f2;"' : "") + ">" +
+          "<td>" + esc(m.driver_name || "未定") + "</td>" +
+          "<td>" + esc(m.vehicle_no || "-") + "</td>" +
+          '<td><span class="badge badge-memo">配車メモ</span></td>' +
+          "<td>" + esc(m.customer_name || "-") + "</td>" +
+          "<td>" + esc(m.origin || "-") + "</td>" +
+          '<td title="配車メモでは「' + esc(m.memo_destination) + '」">' + esc(m.destination || "-") + "</td>" +
+          '<td title="配車メモでは「' + esc(m.memo_item_name) + '」">' + esc(m.item_name || "-") + "</td>" +
+          "<td>" + m.quantity + "</td>" +
+          '<td class="amount-cell">' + (m.unit_price == null ? "未設定" : yen(m.unit_price)) + "</td>" +
+          '<td class="amount-cell">' + yen(m.amount) + "</td>" +
+          "<td>" + esc(m.note || "-") + "</td>" +
+          "<td>-</td><td>-</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    var count = rows.length + memoLines.length;
+    document.getElementById("total-label").textContent = "この日の合計: " + yen(total) + "（" + count + "件" +
+      (memoLines.length ? "。うち配車メモ " + memoLines.length + "件は、そのまま請求書に入ります" : "") + "）" +
+      (noPrice ? "　⚠ 単価が未設定のものが " + noPrice + " 件あります（赤い行）" : "");
   }
 
   async function onConfirmClick(e) {

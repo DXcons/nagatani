@@ -1,0 +1,76 @@
+// ============================================================
+// 配車メモ → 請求明細（事務画面・請求書で共通）
+//   運転手の割り当て（配車日報への変換）を使わない運用のため、
+//   配車メモに入力された個数を、そのまま事務画面と請求書に出す。
+//   ・すでに割り当て済み（assigned = true）の個数は配車日報側に入っているので除く（二重計上を防ぐ）
+//   ・着地・品名は、配送先リスト／品名リストの「請求書用の名前」に置き換える
+//   ・単価は、配車メモのその表の「運賃」（単価グループ×品名）→ なければ単価マスタ（荷主×着地×品名）
+// ============================================================
+var MemoBilling = (function () {
+  "use strict";
+
+  var TABS = ["200円", "250円", "280円", "380円", "その他"];
+
+  // opts: { from, to, customerId（省略可） }
+  // 戻り値: [{ date, customer_id, customer_name, origin, destination, item_name, quantity, unit_price, amount,
+  //            note, driver_name, vehicle_no, memo_destination, memo_item_name, sheet_id, item_id }]
+  async function load(opts) {
+    var q = supabaseClient.from("dispatch_memo_items")
+      .select("id, memo_date, customer_id, memo_sheet_id, origin, destination, item_name, quantity, note, assigned, customers(name)")
+      .gte("memo_date", opts.from).lte("memo_date", opts.to)
+      .eq("assigned", false).not("memo_sheet_id", "is", null)
+      .order("memo_date").order("created_at").limit(10000);
+    if (opts.customerId) q = q.eq("customer_id", opts.customerId);
+    var { data: items, error } = await q;
+    if (error) throw error;
+    items = (items || []).filter(function (it) { return it.quantity != null && Number(it.quantity) !== 0; });
+    if (!items.length) return [];
+
+    var sheetIds = [];
+    items.forEach(function (it) { if (sheetIds.indexOf(it.memo_sheet_id) === -1) sheetIds.push(it.memo_sheet_id); });
+
+    var res = await Promise.all([
+      supabaseClient.from("memo_sheet_rates").select("sheet_id, rate_group, item_name, unit_price").in("sheet_id", sheetIds).limit(10000),
+      supabaseClient.from("memo_sheet_columns").select("sheet_id, destination, driver_id").in("sheet_id", sheetIds).limit(10000),
+      supabaseClient.from("destinations").select("name, rate_group, invoice_name"),
+      supabaseClient.from("box_types").select("name, invoice_name"),
+      supabaseClient.from("rate_items").select("customer_id, destination, item_name, unit_price"),
+      supabaseClient.from("drivers").select("id, name, vehicle_no")
+    ]);
+    for (var i = 0; i < res.length; i++) if (res[i].error) throw res[i].error;
+    var rates = res[0].data || [], cols = res[1].data || [], dests = res[2].data || [], boxes = res[3].data || [];
+    var rateItems = res[4].data || [], drivers = res[5].data || [];
+
+    var destGroup = {}, destInv = {}, boxInv = {}, driverById = {};
+    dests.forEach(function (d) { destGroup[d.name] = d.rate_group; if (d.invoice_name) destInv[d.name] = d.invoice_name; });
+    boxes.forEach(function (b) { if (b.invoice_name) boxInv[b.name] = b.invoice_name; });
+    drivers.forEach(function (d) { driverById[d.id] = d; });
+    function groupOf(dest) { var g = destGroup[dest]; return TABS.indexOf(g) !== -1 ? g : "その他"; }
+
+    var rateMap = {};
+    rates.forEach(function (r) { if (r.unit_price != null) rateMap[r.sheet_id + "|" + r.rate_group + "|" + r.item_name] = Number(r.unit_price); });
+    var colDriver = {};
+    cols.forEach(function (c) { if (c.driver_id) colDriver[c.sheet_id + "|" + c.destination] = c.driver_id; });
+
+    return items.map(function (it) {
+      var dest = destInv[it.destination] || it.destination;
+      var item = boxInv[it.item_name] || it.item_name;
+      var price = rateMap[it.memo_sheet_id + "|" + groupOf(it.destination) + "|" + it.item_name];
+      if (price === undefined) {
+        var m = rateItems.find(function (r) { return r.customer_id === it.customer_id && r.destination === dest && r.item_name === item; });
+        price = m && m.unit_price != null ? Number(m.unit_price) : null;
+      }
+      var drv = driverById[colDriver[it.memo_sheet_id + "|" + it.destination]];
+      var qty = Number(it.quantity);
+      return {
+        date: it.memo_date, customer_id: it.customer_id, customer_name: it.customers ? it.customers.name : "",
+        origin: it.origin || "境港", destination: dest, item_name: item, quantity: qty,
+        unit_price: price, amount: price == null ? 0 : qty * price, note: it.note || null,
+        driver_name: drv ? drv.name : "", vehicle_no: drv ? drv.vehicle_no || "" : "",
+        memo_destination: it.destination, memo_item_name: it.item_name, sheet_id: it.memo_sheet_id, item_id: it.id
+      };
+    });
+  }
+
+  return { load: load };
+})();

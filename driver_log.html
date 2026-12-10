@@ -31,6 +31,13 @@
   .none { color: #cbd5e1; }
   .days { text-align: center; }
   .legend { color: #64748b; font-size: 17px; margin-top: 10px; }
+  .away-cell { background: #fef2f2; color: #991b1b; font-size: 14px; font-weight: 700; }
+  .back-cell { color: #9a3412; font-size: 14px; font-weight: 700; }
+  .warn-line { color: #b91c1c; font-size: 13px; font-weight: 700; margin-top: 2px; }
+  .now-note { font-size: 13px; font-weight: 700; border-radius: 6px; padding: 1px 5px; margin-top: 3px; display: table; }
+  .now-note.away { background: #fee2e2; color: #991b1b; }
+  .now-note.back { background: #ffedd5; color: #9a3412; }
+  .now-note.prev { background: #dbeafe; color: #1e40af; }
 </style>
 </head>
 <body>
@@ -60,11 +67,13 @@
       <tbody id="log-body"></tbody>
     </table>
   </div>
-  <div class="legend">配車メモの「🚚 運転手」の行で選んだ社員の運転手を、日付ごとに表示しています（荷主・単価グループ・着地・個数）。下請けは表示しません。運転手は右上の「運転手を追加/削除する」で「社員」として登録すると、この表に加わります。</div>
+  <div class="legend">配車メモの「🚚 運転手」の行で選んだ社員の運転手を、日付ごとに表示しています（荷主・単価グループ・着地・個数）。下請けは表示しません。運転手は右上の「運転手を追加/削除する」で「社員」として登録すると、この表に加わります。<br>
+    🔴 運行中＝遠方へ出発してまだ境港に戻っていない日（配送先リストの「戻るまでの日数」から計算）。🟠＝前日に遠方から帰着。名前の下は今日の状態です。</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/supabase.js"></script>
+<script src="js/trips.js"></script>
 <script>
 (function () {
   "use strict";
@@ -73,6 +82,7 @@
   var GROUP_CLASS = { "200円": "g200", "250円": "g250", "280円": "g280", "380円": "g380", "その他": "gother" };
   var drivers = [];
   var destGroup = {};
+  var destRowsAll = [];
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -104,10 +114,11 @@
 
     var [{ data: driverRows }, { data: destRows }] = await Promise.all([
       supabaseClient.from("drivers").select("*").order("kind").order("sort_order").order("name"),
-      supabaseClient.from("destinations").select("name, rate_group")
+      supabaseClient.from("destinations").select("*")
     ]);
     drivers = driverRows || [];
-    (destRows || []).forEach(function (d) { destGroup[d.name] = d.rate_group; });
+    destRowsAll = destRows || [];
+    destRowsAll.forEach(function (d) { destGroup[d.name] = d.rate_group; });
     await load();
   }
 
@@ -141,6 +152,14 @@
       cols = colRows || [];
       items = itemRows || [];
     }
+
+    // 運行中（境港に戻っていない）の判定用に、期間の少し前から今日までの配車も読む
+    var trips = null;
+    try {
+      var to = end > todayKey() ? end : todayKey();
+      trips = TripStatus.build(await TripStatus.loadAssignments(addDays(start, -TripStatus.LOOKBACK_DAYS), to), destRowsAll);
+    } catch (e) { console.error("運行状況の取得に失敗しました:", e); }
+    function stOn(id, date) { return trips ? trips.statusOn(id, date) : null; }
 
     // 個数：表×着地ごとの合計
     var qty = {};
@@ -184,14 +203,25 @@
         var days = 0;
         var cells = dates.map(function (date) {
           var jobs = byDate[date];
-          if (!jobs || !jobs.length) return '<td class="none">-</td>';
+          var st = stOn(d.id, date);
+          if (!jobs || !jobs.length) {
+            if (st && st.type === "away") {
+              days++;
+              return '<td class="away-cell" title="' + esc(st.text) + '">🔴 運行中<div class="dest">' + esc(st.trip.dest) + "<br>" + esc(st.short) + "</div></td>";
+            }
+            return '<td class="none">-</td>';
+          }
           days++;
-          return "<td>" + jobs.sort(function (a, b) { return TABS.indexOf(a.grp) - TABS.indexOf(b.grp); }).map(function (j) {
+          var warn = st && st.type === "away" ? '<div class="warn-line" title="' + esc(st.text) + '">⚠ 前の運行から未帰着（' + esc(st.short) + "）</div>"
+            : st && st.type === "back" ? '<div class="back-cell" title="' + esc(st.text) + '">🟠 前日に遠方から帰着</div>' : "";
+          return "<td>" + warn + jobs.sort(function (a, b) { return TABS.indexOf(a.grp) - TABS.indexOf(b.grp); }).map(function (j) {
             return '<div class="job ' + GROUP_CLASS[j.grp] + '"><span class="cust">' + esc(j.cust) + '</span><span class="grp">' + esc(j.grp) + "</span>" +
               '<div class="dest">' + esc(j.dests.join("・")) + (j.qty ? "　" + j.qty + "個" : "") + "</div></div>";
           }).join("") + "</td>";
         }).join("");
-        body += "<tr><td>" + esc(d.name) + (d.vehicle_no ? '<div class="dest">' + esc(d.vehicle_no) + "</div>" : "") + "</td>" +
+        var now = stOn(d.id, today);
+        var nowNote = now ? '<div class="now-note ' + now.type + '" title="' + esc(now.text) + '">今日：' + esc(now.short) + "</div>" : "";
+        body += "<tr><td>" + esc(d.name) + (d.vehicle_no ? '<div class="dest">' + esc(d.vehicle_no) + "</div>" : "") + nowNote + "</td>" +
           cells + '<td class="days">' + days + " 日</td></tr>";
       });
     });

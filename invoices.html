@@ -48,9 +48,9 @@
       <label>対象期間（から）<input type="date" id="new-from"></label>
       <label>対象期間（まで）<input type="date" id="new-to"></label>
       <label>発行日<input type="date" id="new-issue"></label>
-      <button class="btn btn-primary" id="create-btn">配車日報から作成</button>
+      <button class="btn btn-primary" id="create-btn">配車メモ・配車日報から作成</button>
     </div>
-    <div class="legend">対象期間内に「完了」になっている配車日報の明細を、日付・着地・品名・単価ごとにまとめて請求書の明細にします（日報の備考も引き継ぎます）。</div>
+    <div class="legend">対象期間内の配車メモに入力された個数と、「完了」になっている配車日報の明細を、日付・着地・品名・単価ごとにまとめて請求書の明細にします。着地・品名は「請求書用の名前」に、単価は配車メモの運賃（なければ単価マスタ）になります。</div>
   </div>
 
   <div class="section-title">作成済みの請求書</div>
@@ -76,7 +76,7 @@
       <div id="warn-box"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
         <button class="btn btn-primary" id="print-btn">🖨 印刷・PDF保存</button>
-        <button class="btn" id="reimport-btn">🔄 配車日報から取り込み直す</button>
+        <button class="btn" id="reimport-btn">🔄 配車メモ・配車日報から取り込み直す</button>
         <button class="btn" id="status-btn"></button>
       </div>
     </div>
@@ -121,6 +121,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="js/supabase.js"></script>
 <script src="js/documents.js"></script>
+<script src="js/memo_billing.js"></script>
 <script>
 (function () {
   "use strict";
@@ -264,7 +265,7 @@
   async function reimport(ask) {
     if (!current) return;
     if (isLocked()) { alert("発行済みの請求書は変更できません。先に「下書きに戻す」を押してください。"); return; }
-    if (ask && !confirm("配車日報から取り込んだ明細を作り直します。\n（取り込み明細に加えた修正は元に戻ります。手入力した明細は残ります）")) return;
+    if (ask && !confirm("配車メモ・配車日報から取り込んだ明細を作り直します。\n（取り込み明細に加えた修正は元に戻ります。手入力した明細は残ります）")) return;
 
     var { data: rows, error } = await supabaseClient
       .from("report_rows")
@@ -283,15 +284,31 @@
       return (a.seq || 0) - (b.seq || 0);
     });
 
+    // 配車メモに入力された個数（割り当てていない分。割り当て済みの分は上の配車日報に入っている）
+    var memoLines;
+    try {
+      memoLines = await MemoBilling.load({ from: current.period_start, to: current.period_end, customerId: current.customer_id });
+    } catch (e) { alert("配車メモの取得に失敗しました: " + e.message); return; }
+
+    var src = done.map(function (r) {
+      return { date: r.report_days.report_date, origin: r.origin, destination: r.destination, item_name: r.item_name,
+        quantity: r.quantity, unit_price: r.unit_price, note: r.note };
+    }).concat(memoLines);
+    // 日付順（同じ日の中は元の並び順のまま）
+    src = src.map(function (r, i) { r._i = i; return r; }).sort(function (a, b) {
+      if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+      return a._i - b._i;
+    });
+
     // 日付・発地・着地・品名・単価・備考が同じものは数量を合算
     var groups = [];
     var index = {};
-    done.forEach(function (r) {
-      var key = [r.report_days.report_date, r.origin || "", r.destination || "", r.item_name || "", r.unit_price == null ? "" : r.unit_price, r.note || ""].join("|");
+    src.forEach(function (r) {
+      var key = [r.date, r.origin || "", r.destination || "", r.item_name || "", r.unit_price == null ? "" : r.unit_price, r.note || ""].join("|");
       if (index[key] === undefined) {
         index[key] = groups.length;
         groups.push({
-          line_date: r.report_days.report_date, origin: r.origin, destination: r.destination,
+          line_date: r.date, origin: r.origin, destination: r.destination,
           item_name: r.item_name, quantity: 0, unit_price: r.unit_price, note: r.note
         });
       }
@@ -352,7 +369,7 @@
   function renderLines() {
     var tbody = document.getElementById("lines-body");
     if (lines.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#94a3b8;">明細がありません（対象期間に完了済みの配車日報がありません）</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="10" style="text-align:center;color:#94a3b8;">明細がありません（対象期間に配車メモ・完了済みの配車日報がありません）</td></tr>';
       return;
     }
     tbody.innerHTML = lines.map(function (l) {
