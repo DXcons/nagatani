@@ -244,7 +244,12 @@
 
   function dateKey() { return document.getElementById("date-input").value; }
 
+  // 読み込みが重なったとき（日付をすぐ変えた・他の人の更新が届いた等）、古い方の結果は捨てる。
+  // 捨てないと、両方の結果が足し合わされて列が二重に表示される（2026-12-11 修正）
+  var loadSeq = 0;
   async function loadDate() {
+    var mySeq = ++loadSeq;
+    function stale() { return mySeq !== loadSeq; }
     document.getElementById("loading").style.display = "block";
     document.getElementById("sheets-container").style.display = "none";
     document.getElementById("empty-state").style.display = "none";
@@ -256,6 +261,7 @@
       .select("*, customers(name)")
       .eq("memo_date", dateKey())
       .order("created_at");
+    if (stale()) return;
     if (sheetErr) { alert("表の取得に失敗しました: " + sheetErr.message); return; }
     sheets = sheetRows || [];
 
@@ -266,6 +272,7 @@
         var { data: sheetRows2 } = await supabaseClient
           .from("memo_sheets").select("*, customers(name)")
           .eq("memo_date", dateKey()).order("created_at");
+        if (stale()) return;
         sheets = sheetRows2 || [];
       }
     }
@@ -282,6 +289,7 @@
         supabaseClient.from("memo_sheet_rates").select("*").in("sheet_id", sheetIds),
         supabaseClient.from("memo_sheet_blocks").select("*").in("sheet_id", sheetIds)
       ]);
+      if (stale()) return;
       (colRows || []).forEach(function (c) {
         if (!columnsBySheet[c.sheet_id]) columnsBySheet[c.sheet_id] = [];
         columnsBySheet[c.sheet_id].push(c);
@@ -321,6 +329,7 @@
           console.error("単価の自動投入に失敗しました:", backfillErr);
         } else {
           var { data: rateRows2 } = await supabaseClient.from("memo_sheet_rates").select("*").in("sheet_id", sheetIds);
+          if (stale()) return;
           ratesBySheet = {};
           (rateRows2 || []).forEach(function (r) {
             if (!ratesBySheet[r.sheet_id]) ratesBySheet[r.sheet_id] = [];
@@ -336,11 +345,13 @@
     // 前の日までの配車から、運行中（境港に戻っていない）・遠方帰りの運転手を調べる
     try {
       var pastAsg = await TripStatus.loadAssignments(TripStatus.addDays(dateKey(), -TripStatus.LOOKBACK_DAYS), TripStatus.addDays(dateKey(), -1));
+      if (stale()) return;
       tripStatus = TripStatus.build(pastAsg, destinationsMaster);
     } catch (e) {
       console.error("運行状況の取得に失敗しました:", e);
       tripStatus = null;
     }
+    if (stale()) return;
 
     renderAddSheetSelect();
     render();
@@ -741,9 +752,15 @@
     var allCols = columnsBySheet[sheetId] || [];
 
     var blocks = TABS.map(function (tab) {
-      var cols = allCols.filter(function (c) { return groupOfDestination(c.destination) === tab; });
-      if (cols.length === 0) return "";
       var rowNames = rowNamesForSheet(sheetId, tab);
+      // 個数が入っている着地だけを印刷する（空の列まで出すとA4の幅からはみ出すため）
+      var cols = allCols.filter(function (c) {
+        return groupOfDestination(c.destination) === tab && rowNames.some(function (name) {
+          var it = findItem(sheetId, name, c.destination);
+          return it && it.quantity != null && it.quantity !== "";
+        });
+      });
+      if (cols.length === 0) return "";
       var rows = rowNames.map(function (name) {
         var rowSum = 0, hasQty = false;
         var cells = cols.map(function (c) {

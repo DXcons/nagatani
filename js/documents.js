@@ -265,12 +265,18 @@ var DocArchive = (function () {
     function priceOf(tab, name) { var r = findRate(tab, name); return r && r.unit_price != null ? Number(r.unit_price) : null; }
 
     var blocks = TABS.map(function (tab) {
-      var tcols = cols.filter(function (c) { return groupOf(c.destination) === tab; });
-      if (tcols.length === 0) return "";
       var rowNames = defaults.slice();
       (d.items || []).forEach(function (it) {
         if (it.item_name && rowNames.indexOf(it.item_name) === -1 && groupOf(it.destination) === tab) rowNames.push(it.item_name);
       });
+      // 個数が入っている着地だけ（空の列まで出すとA4の幅からはみ出すため）
+      var tcols = cols.filter(function (c) {
+        return groupOf(c.destination) === tab && rowNames.some(function (name) {
+          var it = findItem(name, c.destination);
+          return it && it.quantity != null && it.quantity !== "";
+        });
+      });
+      if (tcols.length === 0) return "";
       var rows = rowNames.map(function (name) {
         var rowSum = 0, hasQty = false;
         var cells = tcols.map(function (c) {
