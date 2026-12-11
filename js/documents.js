@@ -9,6 +9,7 @@ var DocArchive = (function () {
   "use strict";
 
   var BUCKET = "documents";
+  var COMPANY_BLOCK = "img/company_block.png";   // 請求書右上の、会社のゴム印（住所・銀行・登録番号）の画像
   var RETENTION_YEARS = 7;       // この年数を過ぎ、バックアップ済みならファイルを削除（帳簿書類の法定保存期間）
   var CHANGE_CHECK_DAYS = 62;    // この日数以内の書類は、内容が変わっていれば記録し直す
   var QUOTA_MB = 1024;           // Supabase 無料枠のファイル保存容量
@@ -99,6 +100,8 @@ var DocArchive = (function () {
     ".from .co .cname { font-size: 13pt; font-weight: 700; letter-spacing: .15em; text-align: center; margin: .5mm 0; }",
     ".from .co .row2 { display: flex; justify-content: space-between; }",
     ".from .co .bank { white-space: pre-line; }",
+    ".from .co-img .issue { display: block; margin: 0 0 1mm; }",
+    ".from .co-img img { display: block; width: 84mm; height: auto; }",
     "table.summary { border-collapse: collapse; margin: 3mm 0 3mm 22mm; font-size: 10pt; }",
     "table.summary th, table.summary td { border: 1px solid #000; width: 37mm; text-align: center; padding: .6mm 2mm; font-weight: normal; }",
     "table.summary td.strong { font-weight: 700; }",
@@ -125,7 +128,9 @@ var DocArchive = (function () {
   }
 
   // 請求書のページ部分のHTML。stampSrc が null なら社印を出さない
-  function renderInvoicePages(inv, lines, co, stampSrc) {
+  // blockSrc：会社の住所・銀行・登録番号のゴム印の画像（img/company_block.png）。
+  //           あればそれを右上に出し、読み込めないときは自社情報の文字で出す
+  function renderInvoicePages(inv, lines, co, stampSrc, blockSrc) {
     co = co || {};
     lines = (lines || []).slice().sort(function (a, b) {
       var da = a.line_date || "9999-99-99", db = b.line_date || "9999-99-99";
@@ -184,7 +189,12 @@ var DocArchive = (function () {
             "</div>" +
             '<div class="from">' + stampImg +
               "<div>" +
-                '<div class="co">' +
+                (blockSrc
+                  ? '<div class="co-img"><span class="issue">' + warekiDate(inv.issue_date) + "</span>" +
+                    '<img src="' + esc(blockSrc) + '" alt="' + esc(co.company_name) + '"' +
+                    " onerror=\"this.parentNode.style.display='none';this.parentNode.nextSibling.style.display='block';\"></div>"
+                  : "") +
+                '<div class="co"' + (blockSrc ? ' style="display:none;"' : "") + ">" +
                   '<div class="row2"><span class="issue">' + warekiDate(inv.issue_date) + "</span><span>〒" + esc(co.postal_code) + "</span></div>" +
                   "<div>" + esc(co.address) + "</div>" +
                   '<div class="cname">' + esc(co.company_name) + "</div>" +
@@ -221,11 +231,11 @@ var DocArchive = (function () {
     }).join("");
   }
 
-  function invoiceDocument(inv, lines, co, stampSrc) {
+  function invoiceDocument(inv, lines, co, stampSrc, blockSrc) {
     var title = "請求書_" + invoiceCustomerName(inv) + "_" + inv.period_end;
     return "<!DOCTYPE html>\n<html lang=\"ja\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">" +
       "<title>" + esc(title) + "</title><style>" + INVOICE_CSS + "</style></head><body>" +
-      renderInvoicePages(inv, lines, co, stampSrc) + "</body></html>";
+      renderInvoicePages(inv, lines, co, stampSrc, blockSrc) + "</body></html>";
   }
 
   // ============================================================
@@ -330,22 +340,29 @@ var DocArchive = (function () {
   // ============================================================
   // 保存（Storage + documents テーブル）
   // ============================================================
-  var stampCache;   // undefined = 未取得, null = なし
-  async function loadStamp() {
-    if (stampCache !== undefined) return stampCache;
+  // 書類の控えは単体のHTMLにするので、画像は data URL にして埋め込む
+  var imageCache = {};   // パス → data URL（なければ null）
+  async function loadImage(path) {
+    if (path in imageCache) return imageCache[path];
+    var out = null;
     try {
-      var res = await fetch("img/stamp.png", { cache: "no-store" });
-      if (!res.ok) { stampCache = null; return null; }
-      var blob = await res.blob();
-      stampCache = await new Promise(function (resolve) {
-        var r = new FileReader();
-        r.onload = function () { resolve(r.result); };
-        r.onerror = function () { resolve(null); };
-        r.readAsDataURL(blob);
-      });
-    } catch (e) { stampCache = null; }
-    return stampCache;
+      var res = await fetch(path, { cache: "no-store" });
+      if (res.ok) {
+        var blob = await res.blob();
+        out = await new Promise(function (resolve) {
+          var r = new FileReader();
+          r.onload = function () { resolve(r.result); };
+          r.onerror = function () { resolve(null); };
+          r.readAsDataURL(blob);
+        });
+      }
+    } catch (e) { out = null; }
+    imageCache[path] = out;
+    return out;
   }
+  // 社印（丸い印鑑）は当面使わない（2026-12-11 ユーザー指示）。使うときは img/stamp.png を置き、ここを loadImage("img/stamp.png") に
+  async function loadStamp() { return null; }
+  function loadBlock() { return loadImage(COMPANY_BLOCK); }
 
   async function listDocs() {
     return fetchAll(function () {
@@ -433,12 +450,12 @@ var DocArchive = (function () {
     }
   }
 
-  async function recordInvoiceRow(inv, existing, co, stamp) {
+  async function recordInvoiceRow(inv, existing, co, stamp, block) {
     var res = await supabaseClient.from("invoice_lines").select("*").eq("invoice_id", inv.id);
     if (res.error) throw res.error;
     var name = invoiceCustomerName(inv) || (inv.customers ? inv.customers.name : "");
     var shortName = inv.customers ? inv.customers.name : name;
-    var html = invoiceDocument(inv, res.data || [], co, stamp);
+    var html = invoiceDocument(inv, res.data || [], co, stamp, block);
     return saveDoc({
       doc_type: "invoice", source_id: inv.id, doc_date: inv.issue_date, customer_id: inv.customer_id,
       customer_name: shortName,
@@ -461,10 +478,11 @@ var DocArchive = (function () {
     if (targets.length === 0) return;
     var co = await loadCompany();
     var stamp = await loadStamp();
+    var block = await loadBlock();
     for (var i = 0; i < targets.length; i++) {
       if (progress) progress("請求書を確認中… " + (i + 1) + " / " + targets.length);
       try {
-        var r = await recordInvoiceRow(targets[i], docMap["invoice:" + targets[i].id], co, stamp);
+        var r = await recordInvoiceRow(targets[i], docMap["invoice:" + targets[i].id], co, stamp, block);
         if (r !== "same") result[r]++;
       } catch (e) { result.errors.push("請求書 " + targets[i].issue_date + "：" + e.message); }
     }
@@ -477,7 +495,7 @@ var DocArchive = (function () {
     if (res.data.status !== "issued") return "same";
     var ex = await supabaseClient.from("documents").select("*").eq("doc_type", "invoice").eq("source_id", invoiceId).maybeSingle();
     if (ex.error) throw ex.error;
-    return recordInvoiceRow(res.data, ex.data, await loadCompany(), await loadStamp());
+    return recordInvoiceRow(res.data, ex.data, await loadCompany(), await loadStamp(), await loadBlock());
   }
 
   // バックアップ済みで保存期間（7年）を過ぎた書類のファイルを削除（一覧には「削除済み」として残す）

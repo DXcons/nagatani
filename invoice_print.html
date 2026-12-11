@@ -55,7 +55,7 @@
 
     var customerName = inv.customers ? (inv.customers.invoice_name || inv.customers.name) : "";
     document.title = "請求書_" + customerName + "_" + inv.period_end;
-    document.getElementById("pages").innerHTML = DocArchive.renderInvoicePages(inv, lines || [], co || {}, "img/stamp.png");
+    document.getElementById("pages").innerHTML = DocArchive.renderInvoicePages(inv, lines || [], co || {}, null, "img/company_block.png");
   }
 
   init();
