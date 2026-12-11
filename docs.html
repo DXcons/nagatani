@@ -35,6 +35,7 @@
   }
   .doc-btn.memo { background: #eff6ff; color: #1e40af; border-color: #93c5fd; }
   .doc-btn.invoice { background: #f0fdf4; color: #166534; border-color: #86efac; }
+  .doc-btn.report { background: #fff7ed; color: #9a3412; border-color: #fdba74; }
   .doc-btn:hover { filter: brightness(.95); }
   .doc-gone { display: inline-block; margin: 2px 6px 4px 0; color: #94a3b8; font-size: 17px; text-decoration: line-through; }
   .chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 17px; white-space: nowrap; }
@@ -77,7 +78,7 @@
     </div>
     <div class="status-line" id="status-line"></div>
     <ul class="rule-list">
-      <li>配車メモ（荷主ごとの表）と、「発行済み」にした請求書は、事務画面を開いたときに自動で記録されます。直近2か月分は、あとで内容が変わると記録し直します（その場合は「未バックアップ」に戻ります）。</li>
+      <li>配車メモ（荷主ごとの表）・配車日報（1日分・運転手全員）・「発行済み」にした請求書は、事務画面を開いたときに自動で記録されます（配車メモ・配車日報は、配車画面で記入完了したもの）。直近2か月分は、あとで内容が変わると記録し直します（その場合は「未バックアップ」に戻ります）。</li>
       <li>ZIPをダウンロードすると「バックアップ済み」になります。ZIPは社内のパソコンや外付けHDDなどに保管してください。</li>
       <li>バックアップ済みで、日付から7年（帳簿書類の法定保存期間）を過ぎた書類は、容量をあけるためアプリから自動で削除されます（一覧には「削除済み」として残ります）。未バックアップの書類は削除されません。</li>
     </ul>
@@ -106,6 +107,7 @@
       <thead><tr>
         <th style="width:230px;">日付</th>
         <th>配車メモ</th>
+        <th>配車日報</th>
         <th>請求書</th>
         <th style="width:150px;">バックアップ</th>
         <th style="width:190px;">自動削除日</th>
@@ -119,6 +121,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="js/supabase.js"></script>
+<script src="js/memo_billing.js"></script>
 <script src="js/documents.js"></script>
 <script src="js/data_backup.js"></script>
 <script>
@@ -220,7 +223,7 @@
     fill.style.width = Math.min(100, pct) + "%";
     fill.className = pct >= 95 ? "danger" : pct >= 80 ? "warn" : "";
     document.getElementById("usage-note").textContent =
-      "内訳：配車メモ 約" + mb(sum("memo")) + " MB・請求書 約" + mb(sum("invoice")) + " MB（" + live.length + " 件）。ファイルの大きさからの概算です。";
+      "内訳：配車メモ 約" + mb(sum("memo")) + " MB・配車日報 約" + mb(sum("report")) + " MB・請求書 約" + mb(sum("invoice")) + " MB（" + live.length + " 件）。ファイルの大きさからの概算です。";
   }
 
   function renderAlert() {
@@ -256,7 +259,9 @@
   }
 
   function docButton(d) {
-    var label = d.doc_type === "memo" ? (d.customer_name || "荷主未設定") : d.title.replace(/^請求書\s*/, "");
+    var label = d.doc_type === "memo" ? (d.customer_name || "荷主未設定")
+      : d.doc_type === "report" ? "配車日報" + ((d.title.match(/（\d+人）/) || [""])[0])
+      : d.title.replace(/^請求書\s*/, "");
     if (d.deleted_at) return '<span class="doc-gone" title="バックアップ済み・削除済み">' + esc(label) + "</span>";
     var mark = d.backed_up_at ? "" : " ●";
     return '<button type="button" class="doc-btn ' + d.doc_type + '" data-open="' + d.id + '" title="' +
@@ -276,6 +281,7 @@
       var ds = byDate[date].sort(function (a, b) { return (a.customer_name || "").localeCompare(b.customer_name || "", "ja"); });
       var memos = ds.filter(function (d) { return d.doc_type === "memo"; });
       var invs = ds.filter(function (d) { return d.doc_type === "invoice"; });
+      var reps = ds.filter(function (d) { return d.doc_type === "report"; });
       var live = ds.filter(function (d) { return !d.deleted_at; });
       var backed = live.filter(function (d) { return d.backed_up_at; });
 
@@ -295,6 +301,7 @@
       return "<tr>" +
         "<td>" + esc(dateLabel(date)) + "</td>" +
         "<td>" + (memos.map(docButton).join("") || '<span class="sub">-</span>') + "</td>" +
+        "<td>" + (reps.map(docButton).join("") || '<span class="sub">-</span>') + "</td>" +
         "<td>" + (invs.map(docButton).join("") || '<span class="sub">-</span>') + "</td>" +
         "<td>" + backupCell + "</td>" +
         "<td>" + deleteCell + "</td>" +

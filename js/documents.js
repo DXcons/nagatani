@@ -14,7 +14,7 @@ var DocArchive = (function () {
   var CHANGE_CHECK_DAYS = 62;    // この日数以内の書類は、内容が変わっていれば記録し直す
   var QUOTA_MB = 1024;           // Supabase 無料枠のファイル保存容量
   var TABS = ["200円", "250円", "280円", "380円", "その他"];
-  var TYPE_LABEL = { memo: "配車メモ", invoice: "請求書" };
+  var TYPE_LABEL = { memo: "配車メモ", invoice: "請求書", report: "配車日報" };
 
   // ---------------- 小物 ----------------
   function esc(s) {
@@ -362,6 +362,156 @@ var DocArchive = (function () {
   // ============================================================
   // 保存（Storage + documents テーブル）
   // ============================================================
+  // ============================================================
+  // 配車日報の見た目（daily_report.html の印刷と、書類の控えで共通。2026-12-11）
+  //   lines は MemoBilling の明細（記入完了分）。運転手ごとに A4横・18行
+  // ============================================================
+  var DAILY_ROWS = 18;
+  var DAILY_CSS = [
+    "@page { size: A4 landscape; margin: 0; }",
+    "* { box-sizing: border-box; }",
+    "body { margin: 0; background: #e5e7eb; color: #000; font-family: \"Yu Gothic\", \"YuGothic\", \"Hiragino Sans\", \"Meiryo\", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+    ".page { width: 297mm; height: 210mm; padding: 10mm 14mm 8mm; margin: 12px auto; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15); position: relative; overflow: hidden; page-break-after: always; break-after: page; }",
+    ".page:last-child { page-break-after: auto; break-after: auto; }",
+    ".title { text-align: center; font-size: 22pt; font-weight: 700; letter-spacing: .2em; margin: 0 0 2mm; }",
+    ".head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 2mm; }",
+    ".who { width: 125mm; border-bottom: 1.5px solid #000; display: flex; align-items: flex-end; gap: 14mm; padding-bottom: 1mm; }",
+    ".who .k { font-size: 9pt; }",
+    ".who .v { font-size: 15pt; font-weight: 700; letter-spacing: .1em; }",
+    ".date { font-size: 11pt; margin-right: 88mm; border-top: 1.5px solid #000; padding-top: 1mm; letter-spacing: .1em; white-space: nowrap; min-width: 62mm; }",
+    ".page-no { position: absolute; right: 14mm; top: 12mm; font-size: 9pt; }",
+    "table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; border: 2px solid #000; }",
+    "th, td { border: 1px solid #000; height: 8.6mm; padding: 0 2mm; white-space: nowrap; overflow: hidden; }",
+    "th { font-weight: 700; text-align: center; font-size: 11pt; }",
+    "td.c { text-align: center; }",
+    "td.r { text-align: right; font-variant-numeric: tabular-nums; }",
+    "th.sep, td.sep { border-left: 2px solid #000; }",
+    "tr.foot td { border: none; border-top: 2px solid #000; text-align: right; font-size: 10.5pt; }",
+    ".msg { text-align: center; padding: 60px; color: #6b7280; }",
+    "@media print { body { background: #fff; } .page { margin: 0; box-shadow: none; } }"
+  ].join("\n");
+
+  function dailyDriverKey(l) { return (l.driver_name || "") + "|" + (l.vehicle_no || ""); }
+  function dailyDriverLabel(l) { return l.driver_name ? (l.vehicle_no ? l.vehicle_no + "　" : "") + l.driver_name : "運転手未定"; }
+  // 運転手の一覧（名前順、未定は最後）[{ key, label }]
+  function dailyDrivers(lines) {
+    var drivers = [];
+    (lines || []).forEach(function (l) {
+      var k = dailyDriverKey(l);
+      if (!drivers.some(function (d) { return d.key === k; })) drivers.push({ key: k, label: dailyDriverLabel(l), named: !!l.driver_name });
+    });
+    return drivers.sort(function (a, b) { return a.named !== b.named ? (a.named ? -1 : 1) : a.label.localeCompare(b.label, "ja"); });
+  }
+  function warekiFull(s) {
+    var d = new Date(s + "T00:00:00");
+    var y = d.getFullYear();
+    var era = y >= 2019 ? "令和" + (y - 2018 === 1 ? "元" : y - 2018) : "平成" + (y - 1988);
+    return era + "年　" + (d.getMonth() + 1) + "月　" + d.getDate() + "日　" + "日月火水木金土"[d.getDay()] + "曜日";
+  }
+  // 備考：大口で孫請けがあれば「(清水荷役) 912」（現行の配車日報と同じ書き方）
+  function dailyNote(l) {
+    if (l.bulk && l.subcontractor && l.unit !== "個") return "(" + l.subcontractor + ") " + (l.boxes || "");
+    if (l.bulk && l.subcontractor) return "(" + l.subcontractor + ") " + (l.note || "");
+    return l.note || "";
+  }
+
+  // keys：出す運転手のキー（省略で全員）
+  function renderDailyPages(date, lines, keys) {
+    lines = lines || [];
+    if (!keys) keys = dailyDrivers(lines).map(function (d) { return d.key; });
+    var html = "";
+    keys.forEach(function (key) {
+      var mine = lines.filter(function (l) { return dailyDriverKey(l) === key; });
+      if (!mine.length) return;
+      // 荷主ごとにまとめる（荷主・発地は変わったときだけ書く）
+      var order = [];
+      mine.forEach(function (l) { if (order.indexOf(l.customer_name) === -1) order.push(l.customer_name); });
+      mine = mine.slice().sort(function (a, b) { return order.indexOf(a.customer_name) - order.indexOf(b.customer_name); });
+      var label = dailyDriverLabel(mine[0]);
+      var pages = [];
+      for (var i = 0; i < mine.length; i += DAILY_ROWS) pages.push(mine.slice(i, i + DAILY_ROWS));
+      var totalQty = 0, totalAmt = 0;
+      mine.forEach(function (l) { totalQty += Number(l.quantity || 0); totalAmt += Number(l.amount || 0); });
+      pages.forEach(function (pl, pi) {
+        var prevCust = null, prevOrigin = null;
+        var body = pl.map(function (l) {
+          var showCust = l.customer_name !== prevCust;
+          var showOrigin = showCust || l.origin !== prevOrigin;
+          prevCust = l.customer_name; prevOrigin = l.origin;
+          return "<tr>" +
+            '<td class="c">' + (showCust ? esc(l.customer_name) : "") + "</td>" +
+            '<td class="c">' + (showOrigin ? esc(l.origin) : "") + "</td>" +
+            '<td class="c">' + esc(l.destination) + "</td>" +
+            '<td class="c">' + esc(l.item_name) + "</td>" +
+            '<td class="r">' + numOrBlank(l.quantity) + "</td>" +
+            '<td class="r">' + numOrBlank(l.unit_price) + "</td>" +
+            '<td class="r">' + numOrBlank(l.amount) + "</td>" +
+            '<td class="r sep"></td><td class="r">0</td>' +
+            '<td class="r sep">' + numOrBlank(l.amount) + "</td>" +
+            '<td class="sep">' + esc(dailyNote(l)) + "</td>" +
+          "</tr>";
+        }).join("");
+        for (var k = pl.length; k < DAILY_ROWS; k++) {
+          body += '<tr><td></td><td></td><td></td><td></td><td></td><td></td><td class="r">0</td><td class="sep"></td><td class="r">0</td><td class="r sep">0</td><td class="sep"></td></tr>';
+        }
+        var last = pi === pages.length - 1;
+        html +=
+          '<div class="page">' +
+            '<div class="title">配車日報</div>' +
+            (pages.length > 1 ? '<div class="page-no">' + (pi + 1) + " / " + pages.length + "</div>" : "") +
+            '<div class="head"><div class="who"><span class="k">（車番・運転手）</span><span class="v">' + esc(label) + "</span></div>" +
+              '<div class="date">' + esc(warekiFull(date)) + "</div></div>" +
+            "<table><colgroup>" +
+              '<col style="width:28mm"><col style="width:26mm"><col style="width:28mm"><col style="width:24mm"><col style="width:18mm">' +
+              '<col style="width:20mm"><col style="width:22mm"><col style="width:18mm"><col style="width:20mm"><col style="width:22mm"><col>' +
+            "</colgroup>" +
+            "<thead><tr><th>荷主</th><th>発地</th><th>着地</th><th>品名</th><th>数量</th><th>請求単価</th><th>金額</th>" +
+              '<th class="sep">支払単価</th><th>金額</th><th class="sep">合計</th><th class="sep">備考</th></tr></thead>' +
+            "<tbody>" + body + "</tbody>" +
+            (last ? '<tbody><tr class="foot"><td colspan="4"></td><td>' + num(totalQty) + "</td><td></td><td>" + num(totalAmt) + "</td><td></td><td></td><td>" + num(totalAmt) + "</td><td></td></tr></tbody>" : "") +
+            "</table>" +
+          "</div>";
+      });
+    });
+    return html;
+  }
+
+  function dailyDocument(date, lines) {
+    var pages = renderDailyPages(date, lines);
+    if (!pages) return null;
+    return "<!DOCTYPE html>\n<html lang=\"ja\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">" +
+      "<title>" + esc("配車日報_" + date) + "</title><style>" + DAILY_CSS + "</style></head><body>" + pages + "</body></html>";
+  }
+
+  // 配車日報は「1日分」で1つの書類。documents.source_id（uuid）は日付から決まる値にする
+  function reportSourceId(date) { return "da11e000-0000-4000-8000-" + date.replace(/-/g, "").padStart(12, "0"); }
+
+  // 記入完了した配車メモのある日の配車日報を記録（直近2か月は変わったら記録し直す）
+  async function syncReports(docMap, result, progress) {
+    if (typeof MemoBilling === "undefined") return;   // memo_billing.js を読み込んでいない画面では何もしない
+    var recentFrom = addDays(today(), -CHANGE_CHECK_DAYS);
+    var sheets = await fetchAll(function () {
+      return supabaseClient.from("memo_sheets").select("*").order("id");
+    });
+    var dates = {};
+    sheets.forEach(function (s) { if (!("completed_at" in s) || s.completed_at) dates[s.memo_date] = true; });
+    var targets = Object.keys(dates).filter(function (d) { return needsCheck(docMap["report:" + reportSourceId(d)], d, recentFrom); }).sort();
+    for (var i = 0; i < targets.length; i++) {
+      var date = targets[i];
+      if (progress) progress("配車日報を確認中… " + (i + 1) + " / " + targets.length);
+      try {
+        var lines = await MemoBilling.load({ from: date, to: date });
+        var html = dailyDocument(date, lines);
+        if (!html) continue;
+        var r = await saveDoc({
+          doc_type: "report", source_id: reportSourceId(date), doc_date: date, customer_id: null,
+          customer_name: null, title: "配車日報 " + slash(date) + "（" + dailyDrivers(lines).length + "人）"
+        }, html, docMap["report:" + reportSourceId(date)]);
+        if (r !== "same") result[r]++;
+      } catch (e) { result.errors.push("配車日報 " + date + "：" + e.message); }
+    }
+  }
+
   // 書類の控えは単体のHTMLにするので、画像は data URL にして埋め込む
   var imageCache = {};   // パス → data URL（なければ null）
   async function loadImage(path) {
@@ -549,6 +699,7 @@ var DocArchive = (function () {
       docs.forEach(function (d) { docMap[d.doc_type + ":" + d.source_id] = d; });
       await syncMemos(docMap, result, progress);
       await syncInvoices(docMap, result, progress);
+      await syncReports(docMap, result, progress);
       await purgeExpired(docs, result);
       return result;
     })();
@@ -584,6 +735,9 @@ var DocArchive = (function () {
     var name = safeName(doc.customer_name) || "荷主未設定";
     if (doc.doc_type === "memo") {
       return "配車メモ/" + doc.doc_date.slice(0, 7) + "/" + doc.doc_date + "_" + name + ".html";
+    }
+    if (doc.doc_type === "report") {
+      return "配車日報/" + doc.doc_date.slice(0, 7) + "/" + doc.doc_date + "_配車日報.html";
     }
     return "請求書/" + doc.doc_date.slice(0, 4) + "/" + doc.doc_date + "発行_" + safeName(doc.title.replace(/^請求書\s*/, "")).replace(/\s+/g, "") + ".html";
   }
@@ -630,6 +784,7 @@ var DocArchive = (function () {
     QUOTA_MB: QUOTA_MB, RETENTION_YEARS: RETENTION_YEARS, TYPE_LABEL: TYPE_LABEL,
     INVOICE_CSS: INVOICE_CSS, renderInvoicePages: renderInvoicePages, invoiceDocument: invoiceDocument,
     memoDocument: memoDocument,
+    DAILY_CSS: DAILY_CSS, renderDailyPages: renderDailyPages, dailyDrivers: dailyDrivers,
     listDocs: listDocs, autoSync: autoSync, recordInvoice: recordInvoice,
     openDoc: openDoc, downloadZip: downloadZip,
     deleteDateOf: deleteDateOf, isExpired: isExpired, today: today, slash: slash
