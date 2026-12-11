@@ -9,6 +9,27 @@
   .badge-memo { background: #ede9fe; color: #5b21b6; }
   .memo-pending { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 18px; }
   .memo-pending span { color: #a16207; font-size: 16px; }
+
+  /* 荷主ごとのタブ（配車画面と同じ形） */
+  .customer-tabs { display: flex; gap: 4px; flex-wrap: wrap; align-items: flex-end; border-bottom: 4px solid var(--tab-color, #2563eb); }
+  .customer-tab {
+    padding: 10px 22px; border-radius: 12px 12px 0 0; border: 2px solid var(--c); border-bottom: none;
+    background: var(--c-light); color: var(--c); font-size: 20px; font-weight: 700; cursor: pointer; font-family: inherit;
+  }
+  .customer-tab.active { background: var(--c); color: #fff; padding-top: 14px; }
+  /* 運転手の一覧 */
+  .driver-panel { background: #fff; border: 1px solid var(--border); border-top: none; border-radius: 0 0 12px 12px; padding: 16px 18px; margin-bottom: 18px; }
+  .dp-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+  .dp-head .t { font-size: 20px; font-weight: 700; }
+  .driver-list { width: 100%; border-collapse: collapse; }
+  .driver-list th, .driver-list td { padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 19px; text-align: left; }
+  .driver-list th { background: #f1f5f9; font-size: 17px; color: #475569; }
+  .driver-list td.r, .driver-list th.r { text-align: right; }
+  .driver-list tr.sel td { background: #eff6ff; }
+  .driver-list tfoot td { font-weight: 700; background: #f8fafc; }
+  .btn-pack { background: #fff; border: 2px solid #2563eb; color: #1d4ed8; font-weight: 700; }
+  .btn-pack:hover, .btn-pack.on { background: #2563eb; color: #fff; }
+  .detail-title { font-size: 20px; font-weight: 700; margin: 4px 0 10px; }
 </style>
 </head>
 <body>
@@ -64,6 +85,12 @@
 
   <div id="content" style="display:none;">
     <div id="memo-pending" class="memo-pending" style="display:none;"></div>
+    <!-- 荷主ごとのタブ → その荷主の運転手一覧 → 「荷物一覧表」で明細（2026-12-11） -->
+    <div id="cust-tabs"></div>
+    <div id="driver-panel"></div>
+    <div id="empty-state" class="empty-state" style="display:none;">この日の配車メモ・配車日報はまだありません。</div>
+    <div id="detail-area" style="display:none;">
+    <div class="detail-title" id="detail-title"></div>
     <div class="table-wrap">
       <table>
         <thead>
@@ -71,7 +98,6 @@
             <th style="width:90px;">ドライバー</th>
             <th style="width:60px;">車番</th>
             <th style="width:80px;">状態</th>
-            <th style="min-width:120px;">荷主</th>
             <th style="width:90px;">発地</th>
             <th style="min-width:110px;">着地</th>
             <th style="min-width:110px;">品名</th>
@@ -85,9 +111,9 @@
         </thead>
         <tbody id="rows-body"></tbody>
       </table>
-      <div id="empty-state" class="empty-state" style="display:none;">この日の配車メモ・配車日報はまだありません。</div>
     </div>
     <div style="margin-top:14px;color:#64748b;font-size: 20px;" id="total-label"></div>
+    </div>
   </div>
 </div>
 
@@ -138,6 +164,7 @@
     document.getElementById("refresh-btn").addEventListener("click", loadData);
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("rows-body").addEventListener("click", onConfirmClick);
+    document.getElementById("content").addEventListener("click", onOfficeClick);
     document.getElementById("memo-list").addEventListener("click", onAssignClick);
     document.getElementById("bulk-assign-btn").addEventListener("click", onBulkAssign);
     // 選択を変えたら、まとめて割り当てボタンの件数を更新
@@ -339,84 +366,177 @@
     }).join("");
   }
 
+  // ---- 荷主タブ → 運転手一覧 → 荷物一覧表（2026-12-11） ----
+  var officeTab = null;      // 表示中の荷主（customer_id）
+  var officeDriver = null;   // 荷物一覧表を出している運転手（キー）。"__all__" = すべての荷物
+  var TAB_COLORS = [
+    ["#2563eb", "#dbeafe"], ["#059669", "#d1fae5"], ["#d97706", "#fef3c7"], ["#db2777", "#fce7f3"],
+    ["#7c3aed", "#ede9fe"], ["#0891b2", "#cffafe"], ["#dc2626", "#fee2e2"], ["#65a30d", "#ecfccb"]
+  ];
+
+  function reportRowHtml(row) {
+    var action = row.status === "revising"
+      ? '<button class="btn btn-small" data-action="confirm">確認して完了にする</button>'
+      : "-";
+    return (
+      '<tr data-id="' + row.id + '">' +
+        "<td>" + esc(dayDriverName(row.report_days) || "-") + "</td>" +
+        "<td>" + esc((row.report_days && row.report_days.vehicle_no) || "-") + "</td>" +
+        '<td><span class="badge badge-' + row.status + '">' + STATUS_LABEL[row.status] + "</span></td>" +
+        "<td>" + esc(row.origin || "-") + "</td>" +
+        "<td>" + esc(row.destination || "-") + "</td>" +
+        "<td>" + esc(row.item_name || "-") + "</td>" +
+        "<td>" + (row.quantity == null ? "-" : row.quantity) + "</td>" +
+        '<td class="amount-cell">' + yen(row.unit_price) + "</td>" +
+        '<td class="amount-cell">' + yen(row.amount) + "</td>" +
+        "<td>" + esc(row.note || "-") + "</td>" +
+        "<td>" + timeLabel(row.updated_at) + "</td>" +
+        "<td>" + action + "</td>" +
+      "</tr>"
+    );
+  }
+
+  function memoRowHtml(m) {
+    return (
+      '<tr class="memo-row"' + (m.unit_price == null ? ' style="background:#fef2f2;"' : "") + ">" +
+        "<td>" + esc(m.driver_name || "未定") + "</td>" +
+        "<td>" + esc(m.vehicle_no || "-") + "</td>" +
+        '<td><span class="badge badge-memo">配車メモ</span></td>' +
+        "<td>" + esc(m.origin || "-") + "</td>" +
+        '<td title="配車メモでは「' + esc(m.memo_destination) + '」">' + esc(m.destination || "-") + "</td>" +
+        '<td title="配車メモでは「' + esc(m.memo_item_name) + '」">' + esc(m.item_name || "-") + "</td>" +
+        "<td>" + m.quantity + "</td>" +
+        '<td class="amount-cell">' + (m.unit_price == null ? "未設定" : yen(m.unit_price)) + "</td>" +
+        '<td class="amount-cell">' + yen(m.amount) + "</td>" +
+        "<td>" + esc(m.note || "-") + "</td>" +
+        "<td>-</td><td>-</td>" +
+      "</tr>"
+    );
+  }
+
+  // 配車日報の行と配車メモの行を、同じ形にそろえる
+  function buildEntries() {
+    var list = [];
+    rows.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); }).forEach(function (row) {
+      list.push({
+        customer_id: row.customer_id || "", customer_name: row.customers ? row.customers.name : "(荷主未設定)",
+        driver: dayDriverName(row.report_days) || "", vehicle: (row.report_days && row.report_days.vehicle_no) || "",
+        qty: Number(row.quantity || 0), amount: Number(row.amount || 0), noPrice: row.unit_price == null, memo: false,
+        html: reportRowHtml(row)
+      });
+    });
+    memoLines.forEach(function (m) {
+      list.push({
+        customer_id: m.customer_id || "", customer_name: m.customer_name || "(荷主未設定)",
+        driver: m.driver_name || "", vehicle: m.vehicle_no || "",
+        qty: Number(m.quantity || 0), amount: Number(m.amount || 0), noPrice: m.unit_price == null, memo: true,
+        html: memoRowHtml(m)
+      });
+    });
+    return list;
+  }
+  function driverKey(e) { return (e.driver || "") + "|" + (e.vehicle || ""); }
+  function driverLabel(e) { return (e.driver || "未定") + (e.vehicle ? "（" + e.vehicle + "）" : ""); }
+
   function renderTable() {
-    var tbody = document.getElementById("rows-body");
+    var entries = buildEntries();
+    var tabsEl = document.getElementById("cust-tabs");
+    var panelEl = document.getElementById("driver-panel");
+    var detailEl = document.getElementById("detail-area");
     var emptyEl = document.getElementById("empty-state");
-    if (rows.length === 0 && memoLines.length === 0) {
-      tbody.innerHTML = "";
+
+    if (entries.length === 0) {
+      tabsEl.innerHTML = ""; panelEl.innerHTML = ""; detailEl.style.display = "none";
       emptyEl.textContent = memoPendingCount ? "記入が完了した配車メモはまだありません。" : "この日の配車メモ・配車日報はまだありません。";
       emptyEl.style.display = "block";
-      document.getElementById("total-label").textContent = "";
       return;
     }
     emptyEl.style.display = "none";
 
-    var sorted = rows.slice().sort(function (a, b) {
-      var an = dayDriverName(a.report_days);
-      var bn = dayDriverName(b.report_days);
-      if (an !== bn) return an < bn ? -1 : 1;
-      return (a.seq || 0) - (b.seq || 0);
+    // 荷主のタブ（名前順）
+    var custs = [];
+    entries.forEach(function (e) {
+      if (!custs.some(function (c) { return c.id === e.customer_id; })) custs.push({ id: e.customer_id, name: e.customer_name });
     });
+    custs.sort(function (a, b) { return a.name.localeCompare(b.name, "ja"); });
+    if (!custs.some(function (c) { return c.id === officeTab; })) { officeTab = custs[0].id; officeDriver = null; }
+    var activeIdx = custs.findIndex(function (c) { return c.id === officeTab; });
+    tabsEl.innerHTML = '<div class="customer-tabs" style="--tab-color:' + TAB_COLORS[activeIdx % TAB_COLORS.length][0] + ';">' +
+      custs.map(function (c, i) {
+        var col = TAB_COLORS[i % TAB_COLORS.length];
+        return '<button type="button" class="customer-tab' + (c.id === officeTab ? " active" : "") +
+          '" style="--c:' + col[0] + ";--c-light:" + col[1] + ';" data-office-tab="' + esc(c.id) + '">' + esc(c.name) + "</button>";
+      }).join("") + "</div>";
 
-    var total = 0;
-    tbody.innerHTML = sorted.map(function (row) {
-      total += Number(row.amount || 0);
-      var driverName = dayDriverName(row.report_days) || "-";
-      var vehicleNo = row.report_days ? row.report_days.vehicle_no : "";
-      var customerName = row.customers ? row.customers.name : "-";
-      var action = row.status === "revising"
-        ? '<button class="btn btn-small" data-action="confirm">確認して完了にする</button>'
-        : "-";
-      return (
-        '<tr data-id="' + row.id + '">' +
-          "<td>" + esc(driverName) + "</td>" +
-          "<td>" + esc(vehicleNo || "-") + "</td>" +
-          '<td><span class="badge badge-' + row.status + '">' + STATUS_LABEL[row.status] + "</span></td>" +
-          "<td>" + esc(customerName) + "</td>" +
-          "<td>" + esc(row.origin || "-") + "</td>" +
-          "<td>" + esc(row.destination || "-") + "</td>" +
-          "<td>" + esc(row.item_name || "-") + "</td>" +
-          "<td>" + (row.quantity == null ? "-" : row.quantity) + "</td>" +
-          '<td class="amount-cell">' + yen(row.unit_price) + "</td>" +
-          '<td class="amount-cell">' + yen(row.amount) + "</td>" +
-          "<td>" + esc(row.note || "-") + "</td>" +
-          "<td>" + timeLabel(row.updated_at) + "</td>" +
-          "<td>" + action + "</td>" +
-        "</tr>"
-      );
-    }).join("");
-
-    // 配車メモの個数（運転手順 → 入力順）
-    var memoSorted = memoLines.slice().sort(function (a, b) {
-      if (a.driver_name !== b.driver_name) return (a.driver_name || "ん") < (b.driver_name || "ん") ? -1 : 1;
-      return 0;
+    // この荷主の運転手一覧
+    var mine = entries.filter(function (e) { return e.customer_id === officeTab; });
+    var drivers = [];
+    mine.forEach(function (e) {
+      var k = driverKey(e);
+      var d = drivers.find(function (x) { return x.key === k; });
+      if (!d) { d = { key: k, label: driverLabel(e), driver: e.driver, vehicle: e.vehicle, count: 0, qty: 0, amount: 0 }; drivers.push(d); }
+      d.count++; d.qty += e.qty; d.amount += e.amount;
     });
-    var noPrice = 0;
-    tbody.innerHTML += memoSorted.map(function (m) {
-      total += Number(m.amount || 0);
-      if (m.unit_price == null) noPrice++;
-      return (
-        '<tr class="memo-row"' + (m.unit_price == null ? ' style="background:#fef2f2;"' : "") + ">" +
-          "<td>" + esc(m.driver_name || "未定") + "</td>" +
-          "<td>" + esc(m.vehicle_no || "-") + "</td>" +
-          '<td><span class="badge badge-memo">配車メモ</span></td>' +
-          "<td>" + esc(m.customer_name || "-") + "</td>" +
-          "<td>" + esc(m.origin || "-") + "</td>" +
-          '<td title="配車メモでは「' + esc(m.memo_destination) + '」">' + esc(m.destination || "-") + "</td>" +
-          '<td title="配車メモでは「' + esc(m.memo_item_name) + '」">' + esc(m.item_name || "-") + "</td>" +
-          "<td>" + m.quantity + "</td>" +
-          '<td class="amount-cell">' + (m.unit_price == null ? "未設定" : yen(m.unit_price)) + "</td>" +
-          '<td class="amount-cell">' + yen(m.amount) + "</td>" +
-          "<td>" + esc(m.note || "-") + "</td>" +
-          "<td>-</td><td>-</td>" +
-        "</tr>"
-      );
-    }).join("");
+    // 名前順、「未定」は最後
+    drivers.sort(function (a, b) {
+      if (!a.driver !== !b.driver) return a.driver ? -1 : 1;
+      return a.label.localeCompare(b.label, "ja");
+    });
+    if (officeDriver && officeDriver !== "__all__" && !drivers.some(function (d) { return d.key === officeDriver; })) officeDriver = null;
 
-    var count = rows.length + memoLines.length;
-    document.getElementById("total-label").textContent = "この日の合計: " + yen(total) + "（" + count + "件" +
-      (memoLines.length ? "。うち配車メモ " + memoLines.length + "件は、そのまま請求書に入ります" : "") + "）" +
+    var sum = { count: 0, qty: 0, amount: 0 };
+    drivers.forEach(function (d) { sum.count += d.count; sum.qty += d.qty; sum.amount += d.amount; });
+    var custName = custs[activeIdx].name;
+    panelEl.innerHTML =
+      '<div class="driver-panel">' +
+        '<div class="dp-head"><span class="t">' + esc(custName) + " の運転手（" + drivers.length + "人）</span>" +
+          '<button type="button" class="btn btn-pack' + (officeDriver === "__all__" ? " on" : "") + '" data-show-driver="__all__">📦 すべての荷物一覧</button></div>' +
+        '<table class="driver-list"><thead><tr><th>ドライバー</th><th class="r">件数</th><th class="r">個数</th><th class="r">金額</th><th></th></tr></thead><tbody>' +
+        drivers.map(function (d) {
+          return '<tr class="' + (officeDriver === d.key ? "sel" : "") + '">' +
+            "<td>" + esc(d.label) + "</td>" +
+            '<td class="r">' + d.count + "件</td>" +
+            '<td class="r">' + d.qty.toLocaleString("ja-JP") + "個</td>" +
+            '<td class="r">' + yen(d.amount) + "</td>" +
+            '<td class="r"><button type="button" class="btn btn-small btn-pack' + (officeDriver === d.key ? " on" : "") + '" data-show-driver="' + esc(d.key) + '">📦 荷物一覧表</button></td>' +
+          "</tr>";
+        }).join("") +
+        "</tbody><tfoot><tr><td>合計</td>" +
+          '<td class="r">' + sum.count + "件</td>" +
+          '<td class="r">' + sum.qty.toLocaleString("ja-JP") + "個</td>" +
+          '<td class="r">' + yen(sum.amount) + "</td><td></td></tr></tfoot></table>" +
+      "</div>";
+
+    // 荷物一覧表（ボタンを押したときだけ）
+    if (!officeDriver) { detailEl.style.display = "none"; return; }
+    var shown = officeDriver === "__all__" ? mine : mine.filter(function (e) { return driverKey(e) === officeDriver; });
+    var who = officeDriver === "__all__" ? "すべての運転手" : (drivers.find(function (d) { return d.key === officeDriver; }) || {}).label;
+    document.getElementById("detail-title").textContent = "📦 " + custName + "　" + who + " の荷物一覧";
+    // 運転手順にまとめる（すべての荷物一覧のとき）
+    if (officeDriver === "__all__") {
+      var order = drivers.map(function (d) { return d.key; });
+      shown = shown.slice().sort(function (a, b) { return order.indexOf(driverKey(a)) - order.indexOf(driverKey(b)); });
+    }
+    document.getElementById("rows-body").innerHTML = shown.map(function (e) { return e.html; }).join("");
+    var total = 0, qty = 0, noPrice = 0, memoCount = 0;
+    shown.forEach(function (e) { total += e.amount; qty += e.qty; if (e.noPrice) noPrice++; if (e.memo) memoCount++; });
+    document.getElementById("total-label").textContent = "合計: " + yen(total) + "（" + shown.length + "件・" + qty.toLocaleString("ja-JP") + "個" +
+      (memoCount ? "。配車メモの分は、そのまま請求書に入ります" : "") + "）" +
       (noPrice ? "　⚠ 単価が未設定のものが " + noPrice + " 件あります（赤い行）" : "");
+    detailEl.style.display = "block";
+  }
+
+  // タブ・荷物一覧表ボタン
+  function onOfficeClick(e) {
+    var tab = e.target.closest("[data-office-tab]");
+    if (tab) { officeTab = tab.getAttribute("data-office-tab"); officeDriver = null; renderTable(); return; }
+    var btn = e.target.closest("[data-show-driver]");
+    if (btn) {
+      var k = btn.getAttribute("data-show-driver");
+      officeDriver = officeDriver === k ? null : k;   // もう一度押すと閉じる
+      renderTable();
+      if (officeDriver) document.getElementById("detail-area").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   async function onConfirmClick(e) {
