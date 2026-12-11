@@ -78,6 +78,12 @@
   .add-menu .add-menu-empty { padding: 8px 12px; color: #94a3b8; font-size: 17px; }
   .add-menu .add-menu-link { display: block; border-top: 1px solid var(--border); margin-top: 4px; padding: 10px 12px 6px; font-size: 16px; color: #2563eb; }
   .no-sheet-msg { padding: 28px 8px; color: #64748b; font-size: 19px; }
+  /* 「✎ 荷主を変更」 */
+  .change-cust-btn { background: none; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 10px; margin-left: 8px; font-size: 15px; font-weight: 700; color: #475569; cursor: pointer; font-family: inherit; vertical-align: middle; }
+  .change-cust-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
+  .name.change-cust { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .name.change-cust select { padding: 6px 8px; border: 2px solid #2563eb; border-radius: 8px; font-size: 18px; font-weight: 700; font-family: inherit; min-width: 220px; }
+  .change-cust-note { font-size: 15px; color: #94a3b8; font-weight: 400; }
 
   /* 割り当て */
   .assign-bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
@@ -178,6 +184,7 @@
   var driversMaster = [];
   var tripStatus = null;        // 運行中・遠方帰りの判定（js/trips.js）
   var addMenuOpen = false;      // 「＋ 表を追加」の荷主一覧を開いているか
+  var changingSheetId = null;   // 「✎ 荷主を変更」中の表
   var activeSheetId = null;     // 今表示している荷主の表
   var lastCreatedSheetId = null;
   var busy = false;            // まとめて割り当て中は、画面の自動再読み込みを止める
@@ -276,6 +283,7 @@
     var mySeq = ++loadSeq;
     function stale() { return mySeq !== loadSeq; }
     if (full === true) {
+      changingSheetId = null;
       document.getElementById("loading").style.display = "block";
       document.getElementById("sheets-container").style.display = "none";
     }
@@ -440,6 +448,24 @@
         '" style="--c:' + col[0] + ';--c-light:' + col[1] + ';" data-sheet-tab="' + s.id + '">' + esc(name) + "</button>";
     }).join("") + addSheetTab() + "</div>" +
       (sheets.length ? "" : '<div class="no-sheet-msg">この日の表はまだありません。右上の「＋ 表を追加」タブを押して、荷主を選んでください。</div>');
+  }
+
+  // 表の左上：荷主名と「✎ 荷主を変更」。変更中は、まだ表のない荷主の選択欄を出す
+  function customerChangeArea(sheet, customerName) {
+    if (changingSheetId !== sheet.id) {
+      return '<div class="name">' + esc(customerName) +
+        ' <button type="button" class="change-cust-btn" data-change-customer="' + sheet.id + '">✎ 荷主を変更</button></div>';
+    }
+    var avail = availableCustomers();
+    return '<div class="name change-cust">' +
+      '<select id="change-cust-select">' +
+        '<option value="">（変更先の荷主を選択）</option>' +
+        avail.map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + "</option>"; }).join("") +
+      "</select>" +
+      '<button type="button" class="btn btn-primary btn-small" data-change-apply="' + sheet.id + '">変更する</button>' +
+      '<button type="button" class="change-cust-btn" data-change-cancel="1">やめる</button>' +
+      (avail.length ? "" : '<span class="change-cust-note">変更できる荷主がありません（この日は全員分の表があります）</span>') +
+      "</div>";
   }
 
   // 荷主タブの右端の「＋ 表を追加」タブ。押すと、まだ表のない荷主の一覧が出る
@@ -648,10 +674,10 @@
       return (
         '<div class="card sheet-card" data-sheet-id="' + sheet.id + '">' +
           '<div class="sheet-head">' +
-            '<div class="name">' + esc(customerName) + "</div>" +
+            customerChangeArea(sheet, customerName) +
             '<div style="display:flex;gap:16px;align-items:center;">' +
               '<button type="button" class="btn btn-orange" data-print-sheet="' + sheet.id + '">🖨 この配送メモを印刷する</button>' +
-              '<button class="del-link" data-delete-sheet="' + sheet.id + '">この表を削除</button>' +
+              '<button class="del-link" data-delete-sheet="' + sheet.id + '">この荷主を削除</button>' +
             "</div>" +
           "</div>" +
           assignBar +
@@ -681,6 +707,33 @@
       await supabaseClient.from("memo_sheet_columns").insert(rows);
     }
     return null;
+  }
+
+  // 表の荷主を変更（入力済みの個数・運転手・運賃・備考はそのまま、荷主だけ付け替える）
+  async function changeSheetCustomer(sheetId) {
+    var sel = document.getElementById("change-cust-select");
+    var newId = sel ? sel.value : "";
+    if (!newId) { alert("変更先の荷主を選んでください。"); return; }
+    var sheet = sheets.find(function (s) { return s.id === sheetId; });
+    var oldName = sheet && sheet.customers ? sheet.customers.name : "";
+    var newName = (customers.find(function (c) { return c.id === newId; }) || {}).name || "";
+    if ((itemsBySheet[sheetId] || []).some(function (it) { return it.assigned; })) {
+      alert("この表には運転手に割り当て済みの個数があるため、荷主を変更できません。事務に連絡してください。");
+      return;
+    }
+    if (!confirm("この日の表の荷主を「" + oldName + "」から「" + newName + "」に変更します。\n入力した個数・運転手・運賃・備考はそのまま引き継ぎます。よろしいですか？")) return;
+
+    var { data: upd, error } = await supabaseClient.from("memo_sheets").update({ customer_id: newId }).eq("id", sheetId).select();
+    if (error || !upd || !upd.length) {
+      alert("荷主の変更に失敗しました" + (error ? "：" + error.message : "。") +
+        "\n（データベースの設定がまだの可能性があります。migration_2026-12-11_sheet_customer_change.sql を実行してください）");
+      return;
+    }
+    var { error: e2 } = await supabaseClient.from("dispatch_memo_items").update({ customer_id: newId })
+      .eq("memo_sheet_id", sheetId).eq("assigned", false);
+    if (e2) alert("表の荷主は変更しましたが、個数の荷主の付け替えに失敗しました: " + e2.message);
+    changingSheetId = null;
+    await loadDate();
   }
 
   async function onAddSheet(customerId) {
@@ -969,9 +1022,18 @@
       return;
     }
 
+    // 荷主の変更
+    var chgId = e.target.getAttribute("data-change-customer");
+    if (chgId) { changingSheetId = chgId; render(); return; }
+    if (e.target.hasAttribute("data-change-cancel")) { changingSheetId = null; render(); return; }
+    var applyId = e.target.getAttribute("data-change-apply");
+    if (applyId) { await changeSheetCustomer(applyId); return; }
+
     var delSheetId = e.target.getAttribute("data-delete-sheet");
     if (delSheetId) {
-      if (!confirm("この表を削除しますか？（すでに入力した数量データはそのまま残ります）")) return;
+      var delSheet = sheets.find(function (s) { return s.id === delSheetId; });
+      var delName = delSheet && delSheet.customers ? delSheet.customers.name : "この荷主";
+      if (!confirm("この日の「" + delName + "」の表を削除しますか？\n（荷主一覧からは消えません。入力した個数は、この画面・事務画面・請求書に出なくなります）")) return;
       var { error } = await supabaseClient.from("memo_sheets").delete().eq("id", delSheetId);
       if (error) { alert("削除に失敗しました: " + error.message); return; }
       await loadDate();
