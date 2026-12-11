@@ -16,6 +16,26 @@
   .grid-table input[type="text"], .grid-table input:not([type]) { width: 130px; }
   .col-head-name { display: inline-flex; align-items: center; gap: 4px; }
   .add-col-select { padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 20px; width: 130px; }
+  /* 左のメニュー（荷主一覧など）。広い画面は左の余白に固定、狭い画面は本文の上に横並び */
+  .side-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px 0; max-width: 1200px; margin: 0 auto; }
+  .side-nav-title { display: none; }
+  .side-nav a {
+    display: block; padding: 10px 14px; border-radius: 10px; border: 2px solid #93c5fd; background: #dbeafe;
+    color: #1e3a8a; font-size: 18px; font-weight: 700; text-decoration: none; white-space: nowrap;
+  }
+  .side-nav a:hover { background: #bfdbfe; border-color: #60a5fa; }
+  .side-nav a.strong { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .side-nav a.strong:hover { background: #1d4ed8; }
+  @media (min-width: 1100px) {
+    .side-nav { position: fixed; left: 14px; top: 104px; width: 168px; flex-direction: column; flex-wrap: nowrap; padding: 0; margin: 0; z-index: 20; }
+    .side-nav-title { display: block; font-size: 14px; font-weight: 700; color: #64748b; letter-spacing: .1em; padding: 0 4px 2px; }
+    .container.with-side { margin-left: 196px; margin-right: auto; }
+  }
+  /* 左の余白が十分ある画面では、本文は今までどおり中央 */
+  @media (min-width: 1620px) {
+    .container.with-side { margin-left: auto; }
+  }
+
   /* 単価グループ（200円・250円…）のタブ：荷主のタブと同じ形・荷主の色で、ひと回り小さく */
   .tab-bar { display: flex; gap: 4px; flex-wrap: wrap; align-items: flex-end; border-bottom: 3px solid var(--c, #2563eb); margin-bottom: 12px; }
   .tab-btn {
@@ -115,17 +135,22 @@
 
 <header class="topbar">
   <h1>📋 配車メモ入力</h1>
+  <!-- 上部は画面（配車・事務）の切り替えとログアウトだけ。荷主の追加などは左のメニューへ（2026-12-11） -->
   <nav>
-    <a class="btn btn-light" href="customers.html">荷主<span class="btn-sub">を追加/削除する</span></a>
-    <a class="btn btn-light" href="drivers.html">運転手<span class="btn-sub">を追加/削除する</span></a>
-    <a class="btn btn-light" href="destinations.html">配送先<span class="btn-sub">を追加/削除する</span></a>
-    <a class="btn btn-light" href="box_types.html">品名リスト</a>
-    <a class="btn" href="driver_log.html">🚚 ドライバーの運転実績</a>
     <button class="btn" id="logout-btn">ログアウト</button>
   </nav>
 </header>
 
-<div class="container">
+<aside class="side-nav">
+  <div class="side-nav-title">メニュー</div>
+  <a href="customers.html" title="荷主を追加・削除する">🏷 荷主一覧</a>
+  <a href="drivers.html" title="運転手を追加・削除する">👤 運転手一覧</a>
+  <a href="destinations.html" title="配送先（着地）を追加・削除する">📍 配送先一覧</a>
+  <a href="box_types.html" title="品名を追加・削除する">📦 品名一覧</a>
+  <a href="driver_log.html" class="strong" title="ドライバーの運転実績（過去1週間）">🚚 ドライバ管理</a>
+</aside>
+
+<div class="container with-side">
   <div class="page-header">
     <div>
       <div class="who" id="haisya-name-display">-</div>
@@ -234,7 +259,7 @@
     boxTypesMaster = boxRows || [];
     driversMaster = driverRows || [];
 
-    document.getElementById("date-input").addEventListener("change", loadDate);
+    document.getElementById("date-input").addEventListener("change", function () { loadDate(true); });
     // 「＋ 表を追加」の一覧は、外側をクリックしたら閉じる
     document.addEventListener("click", function (e) {
       if (addMenuOpen && !e.target.closest(".add-tab-wrap")) { addMenuOpen = false; render(); }
@@ -244,7 +269,7 @@
     document.getElementById("sheets-container").addEventListener("click", onContainerClick);
 
     subscribeRealtime();
-    await loadDate();
+    await loadDate(true);
   }
 
   function subscribeRealtime() {
@@ -263,11 +288,15 @@
   // 読み込みが重なったとき（日付をすぐ変えた・他の人の更新が届いた等）、古い方の結果は捨てる。
   // 捨てないと、両方の結果が足し合わされて列が二重に表示される（2026-12-11 修正）
   var loadSeq = 0;
-  async function loadDate() {
+  // full = true：最初の表示・日付を変えたとき（「読み込み中」を出す）
+  // それ以外（数字の保存・他の人の更新など）は、表を出したまま中身だけ差し替える（画面が点滅しないように。2026-12-11）
+  async function loadDate(full) {
     var mySeq = ++loadSeq;
     function stale() { return mySeq !== loadSeq; }
-    document.getElementById("loading").style.display = "block";
-    document.getElementById("sheets-container").style.display = "none";
+    if (full === true) {
+      document.getElementById("loading").style.display = "block";
+      document.getElementById("sheets-container").style.display = "none";
+    }
     document.getElementById("empty-state").style.display = "none";
 
     document.getElementById("date-display").textContent = todayLabel(dateKey());
@@ -471,7 +500,51 @@
       (groups["下請け"].length ? '<optgroup label="下請け">' + groups["下請け"].map(opt).join("") + "</optgroup>" : "");
   }
 
+  // 描き直しても、入力中の欄（カーソル位置・打ちかけの数字）と横スクロールの位置を保つ
+  function uiKeyOf(el) {
+    var tr = el.closest("tr");
+    var parts = [];
+    ["data-dest", "data-rate", "data-note", "data-driver-col", "data-blank-item", "data-add-col-for"].forEach(function (a) {
+      if (el.hasAttribute(a)) parts.push(a + "=" + el.getAttribute(a));
+    });
+    if (!parts.length) return null;
+    parts.push("row=" + (tr ? (tr.getAttribute("data-blank-slot") ? "blank:" + tr.getAttribute("data-blank-slot") : rowItemName(tr)) : ""));
+    return parts.join("|");
+  }
+  function captureUi() {
+    var wrap = document.querySelector("#sheets-container .table-wrap");
+    var ui = { scrollLeft: wrap ? wrap.scrollLeft : 0, sheetId: activeSheetId, tab: activeTabBySheet[activeSheetId] };
+    var a = document.activeElement;
+    if (a && a.closest && a.closest("#sheets-container") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) {
+      ui.key = uiKeyOf(a);
+      ui.value = a.value;
+      try { ui.selStart = a.selectionStart; ui.selEnd = a.selectionEnd; } catch (e) { /* 数値欄は選択位置を持たない */ }
+    }
+    return ui;
+  }
+  function restoreUi(ui) {
+    if (!ui || ui.sheetId !== activeSheetId || ui.tab !== activeTabBySheet[activeSheetId]) return;
+    var wrap = document.querySelector("#sheets-container .table-wrap");
+    if (wrap) wrap.scrollLeft = ui.scrollLeft;
+    if (!ui.key) return;
+    var els = document.querySelectorAll("#sheets-container input, #sheets-container select");
+    for (var i = 0; i < els.length; i++) {
+      if (uiKeyOf(els[i]) !== ui.key) continue;
+      var el = els[i];
+      if (el.tagName === "INPUT" && el.value !== ui.value) el.value = ui.value;   // 打ちかけの内容を戻す
+      el.focus({ preventScroll: true });
+      try { if (ui.selStart != null) el.setSelectionRange(ui.selStart, ui.selEnd); } catch (e) { /* 数値欄 */ }
+      break;
+    }
+  }
+
   function render() {
+    var ui = captureUi();
+    renderSheets();
+    restoreUi(ui);
+  }
+
+  function renderSheets() {
     var container = document.getElementById("sheets-container");
     if (!sheets.some(function (s) { return s.id === activeSheetId; })) {
       activeSheetId = sheets.length ? sheets[0].id : null;
