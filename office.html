@@ -103,6 +103,7 @@
   var profile = null;
   var rows = [];
   var memoLines = [];   // 配車メモに入力された個数（割り当てていない分）→ そのまま請求書に入る
+  var memoPendingCount = 0;   // 配車画面で記入中（未完了）の表の数
   var pendingMemos = [];
   var drivers = [];
   var rateItems = [];
@@ -206,10 +207,12 @@
     rows = data || [];
     pendingMemos = memoData || [];
     var memoPending = [];
+    memoPendingCount = 0;
     try {
       var mb = await MemoBilling.loadWithPending({ from: dateKey, to: dateKey });
       memoLines = mb.lines;
       memoPending = mb.pending;
+      memoPendingCount = memoPending.length;
     } catch (e) {
       console.error("配車メモの取得に失敗しました:", e);
       memoLines = [];
@@ -341,6 +344,7 @@
     var emptyEl = document.getElementById("empty-state");
     if (rows.length === 0 && memoLines.length === 0) {
       tbody.innerHTML = "";
+      emptyEl.textContent = memoPendingCount ? "記入が完了した配車メモはまだありません。" : "この日の配車メモ・配車日報はまだありません。";
       emptyEl.style.display = "block";
       document.getElementById("total-label").textContent = "";
       return;
