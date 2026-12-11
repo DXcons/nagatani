@@ -32,6 +32,8 @@
   .btn-pack:hover, .btn-pack.on { background: #2563eb; color: #fff; }
   .sub-line { font-size: 14px; color: #9a3412; }
   .sub-list { font-size: 15px; color: #9a3412; font-weight: 400; margin-top: 4px; line-height: 1.5; }
+  .btn-report { background: #fff7ed; border: 2px solid #f97316; color: #c2410c; font-weight: 700; text-decoration: none; }
+  .btn-report:hover { background: #f97316; color: #fff; }
   .detail-title { font-size: 20px; font-weight: 700; margin: 4px 0 10px; }
 </style>
 </head>
@@ -64,6 +66,7 @@
         <input type="date" id="date-input">
       </label>
       <button class="btn btn-small" id="refresh-btn">🔄 今すぐ更新</button>
+      <button class="btn btn-small btn-report" id="daily-report-btn" title="この日の配車日報（運転手ごと・記入完了分）を印刷">🖨 配車日報（この日の全員分）</button>
     </div>
   </div>
 
@@ -165,6 +168,9 @@
 
     document.getElementById("date-input").addEventListener("change", function () { loadData(true); });
     document.getElementById("refresh-btn").addEventListener("click", loadData);
+    document.getElementById("daily-report-btn").addEventListener("click", function () {
+      window.open("daily_report.html?date=" + encodeURIComponent(document.getElementById("date-input").value), "_blank");
+    });
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("rows-body").addEventListener("click", onConfirmClick);
     document.getElementById("content").addEventListener("click", onOfficeClick);
@@ -517,7 +523,9 @@
             '<td class="r">' + d.count + "件</td>" +
             '<td class="r">' + d.qty.toLocaleString("ja-JP") + "個</td>" +
             '<td class="r">' + yen(d.amount) + "</td>" +
-            '<td class="r"><button type="button" class="btn btn-small btn-pack' + (officeDriver === d.key ? " on" : "") + '" data-show-driver="' + esc(d.key) + '">📦 荷物一覧表</button></td>' +
+            '<td class="r"><button type="button" class="btn btn-small btn-pack' + (officeDriver === d.key ? " on" : "") + '" data-show-driver="' + esc(d.key) + '">📦 荷物一覧表</button> ' +
+              '<a class="btn btn-small btn-report" target="_blank" href="daily_report.html?date=' + encodeURIComponent(document.getElementById("date-input").value) +
+              "&driver=" + encodeURIComponent(d.key) + '" title="この運転手のこの日の配車日報（全荷主分）">🖨 配車日報</a></td>' +
           "</tr>";
         }).join("") +
         "</tbody><tfoot><tr><td>合計</td>" +

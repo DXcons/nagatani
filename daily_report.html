@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>配車日報｜株式会社ながたに</title>
+<!--
+  配車日報（運転手ごと・1日1枚）の印刷。2026-12-11
+  その日の「記入完了」した配車メモ（小口・大口）から、運転手ごとに作る（js/memo_billing.js と同じ明細）。
+  見た目は 現行の書類形式／配車日報.pdf に合わせる（A4横・18行）。
+  URL：daily_report.html?date=2026-08-19（全員分）／&driver=運転手名|車番（1人分）
+-->
+<style>
+  @page { size: A4 landscape; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e5e7eb; color: #000; font-family: "Yu Gothic", "YuGothic", "Hiragino Sans", "Meiryo", sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .bar {
+    position: sticky; top: 0; background: #fff; border-bottom: 1px solid #d1d5db; padding: 10px 16px;
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 15px; z-index: 10;
+  }
+  .bar button, .bar a.back { padding: 8px 16px; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #fff; cursor: pointer; font-family: inherit; font-size: 15px; text-decoration: none; }
+  .bar a.back { background: #fff; color: #1d4ed8; }
+  .bar select, .bar input { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 8px; font-family: inherit; font-size: 15px; }
+  .bar .hint { color: #6b7280; font-size: 13px; }
+  .warn { margin: 10px auto 0; max-width: 297mm; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+  .msg { text-align: center; padding: 60px; color: #6b7280; }
+
+  .page { width: 297mm; height: 210mm; padding: 10mm 14mm 8mm; margin: 12px auto; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15); position: relative; overflow: hidden; page-break-after: always; break-after: page; }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .title { text-align: center; font-size: 22pt; font-weight: 700; letter-spacing: .2em; margin: 0 0 2mm; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 2mm; }
+  .who { width: 125mm; border-bottom: 1.5px solid #000; display: flex; align-items: flex-end; gap: 14mm; padding-bottom: 1mm; }
+  .who .k { font-size: 9pt; }
+  .who .v { font-size: 15pt; font-weight: 700; letter-spacing: .1em; }
+  .date { font-size: 11pt; margin-right: 88mm; border-top: 1.5px solid #000; padding-top: 1mm; letter-spacing: .1em; white-space: nowrap; min-width: 62mm; }
+  .page-no { position: absolute; right: 14mm; top: 12mm; font-size: 9pt; }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; }
+  th, td { border: 1px solid #000; height: 8.6mm; padding: 0 2mm; white-space: nowrap; overflow: hidden; }
+  th { font-weight: 700; text-align: center; font-size: 11pt; }
+  td.c { text-align: center; }
+  td.r { text-align: right; font-variant-numeric: tabular-nums; }
+  table { border: 2px solid #000; }
+  th.sep, td.sep { border-left: 2px solid #000; }
+  tr.foot td { border: none; border-top: 2px solid #000; text-align: right; font-size: 10.5pt; }
+  @media print { body { background: #fff; } .bar, .warn { display: none; } .page { margin: 0; box-shadow: none; } }
+</style>
+</head>
+<body>
+
+<div class="bar">
+  <a class="back" href="office.html">← 事務画面</a>
+  <label>日付 <input type="date" id="date-input"></label>
+  <label>運転手 <select id="driver-select"><option value="">全員分</option></select></label>
+  <button onclick="window.print()">🖨 印刷する／PDFで保存</button>
+  <span class="hint">用紙は A4 横、余白「なし」、「背景のグラフィック」オンを推奨。記入完了した配車メモから作っています。</span>
+</div>
+<div id="warn"></div>
+<div id="pages"><div class="msg">読み込み中...</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/supabase.js"></script>
+<script src="js/memo_billing.js"></script>
+<script>
+(function () {
+  "use strict";
+  var ROWS = 18;   // 1枚の行数（現行の配車日報と同じ）
+  var lines = [];
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function num(n) { return n === null || n === undefined || n === "" ? "" : Number(n).toLocaleString("ja-JP"); }
+  function warekiFull(s) {
+    var d = new Date(s + "T00:00:00");
+    var y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+    var era = y >= 2019 ? "令和" + (y - 2018 === 1 ? "元" : y - 2018) : "平成" + (y - 1988);
+    return era + "年　" + m + "月　" + day + "日　" + "日月火水木金土"[d.getDay()] + "曜日";
+  }
+  function driverKey(l) { return (l.driver_name || "") + "|" + (l.vehicle_no || ""); }
+  function driverLabel(l) { return l.driver_name ? (l.vehicle_no ? l.vehicle_no + "　" : "") + l.driver_name : "運転手未定"; }
+  // 備考：大口で孫請けがあれば「(清水荷役) 912」（現行の配車日報と同じ書き方）
+  function noteOf(l) {
+    if (l.bulk && l.subcontractor && l.unit !== "個") return "(" + l.subcontractor + ") " + (l.boxes || "");
+    if (l.bulk && l.subcontractor) return "(" + l.subcontractor + ") " + (l.note || "");
+    return l.note || "";
+  }
+
+  async function init() {
+    var profile = await requireProfileIn(["office", "haisya"]);
+    if (!profile) return;
+    var params = new URLSearchParams(location.search);
+    var date = params.get("date") || todayKey();
+    document.getElementById("date-input").value = date;
+    document.getElementById("date-input").addEventListener("change", function () {
+      params.set("date", this.value); params.delete("driver");
+      location.search = params.toString();
+    });
+    document.getElementById("driver-select").addEventListener("change", function () {
+      if (this.value) params.set("driver", this.value); else params.delete("driver");
+      history.replaceState(null, "", "?" + params.toString());
+      render();
+    });
+
+    var res;
+    try {
+      res = await MemoBilling.loadWithPending({ from: date, to: date });
+    } catch (e) {
+      document.getElementById("pages").innerHTML = '<div class="msg">読み込みに失敗しました: ' + esc(e.message) + "</div>";
+      return;
+    }
+    lines = res.lines;
+    if (res.pending.length) {
+      document.getElementById("warn").innerHTML = '<div class="warn">⚠ 配車画面で記入中の荷主があります（この日報には入っていません）：' +
+        res.pending.map(function (p) { return esc(p.customer_name); }).join("、") + "</div>";
+    }
+
+    // 運転手の選択肢（社員 → 下請け → 未定 の順は配車画面の並びに合わせず、名前順）
+    var drivers = [];
+    lines.forEach(function (l) {
+      var k = driverKey(l);
+      if (!drivers.some(function (d) { return d.key === k; })) drivers.push({ key: k, label: driverLabel(l), named: !!l.driver_name });
+    });
+    drivers.sort(function (a, b) { return a.named !== b.named ? (a.named ? -1 : 1) : a.label.localeCompare(b.label, "ja"); });
+    var sel = document.getElementById("driver-select");
+    sel.innerHTML = '<option value="">全員分（' + drivers.length + "人）</option>" +
+      drivers.map(function (d) { return '<option value="' + esc(d.key) + '">' + esc(d.label) + "</option>"; }).join("");
+    var want = params.get("driver");
+    if (want && drivers.some(function (d) { return d.key === want; })) sel.value = want;
+    document.title = "配車日報_" + date;
+    render(drivers);
+  }
+
+  function render(drivers) {
+    var date = document.getElementById("date-input").value;
+    var sel = document.getElementById("driver-select");
+    var keys = sel.value ? [sel.value] : Array.prototype.slice.call(sel.options).map(function (o) { return o.value; }).filter(Boolean);
+    if (!lines.length) {
+      document.getElementById("pages").innerHTML = '<div class="msg">この日の、記入完了した配車メモはありません。</div>';
+      return;
+    }
+    var html = "";
+    keys.forEach(function (key) {
+      var mine = lines.filter(function (l) { return driverKey(l) === key; });
+      if (!mine.length) return;
+      // 荷主ごとにまとめる（荷主・発地は変わったときだけ書く）
+      var order = [];
+      mine.forEach(function (l) { if (order.indexOf(l.customer_name) === -1) order.push(l.customer_name); });
+      mine = mine.slice().sort(function (a, b) { return order.indexOf(a.customer_name) - order.indexOf(b.customer_name); });
+      var label = driverLabel(mine[0]);
+      var pages = [];
+      for (var i = 0; i < mine.length; i += ROWS) pages.push(mine.slice(i, i + ROWS));
+      var totalQty = 0, totalAmt = 0;
+      mine.forEach(function (l) { totalQty += Number(l.quantity || 0); totalAmt += Number(l.amount || 0); });
+      pages.forEach(function (pl, pi) {
+        var prevCust = null, prevOrigin = null;
+        var body = pl.map(function (l) {
+          var showCust = l.customer_name !== prevCust;
+          var showOrigin = showCust || l.origin !== prevOrigin;
+          prevCust = l.customer_name; prevOrigin = l.origin;
+          return "<tr>" +
+            '<td class="c">' + (showCust ? esc(l.customer_name) : "") + "</td>" +
+            '<td class="c">' + (showOrigin ? esc(l.origin) : "") + "</td>" +
+            '<td class="c">' + esc(l.destination) + "</td>" +
+            '<td class="c">' + esc(l.item_name) + "</td>" +
+            '<td class="r">' + num(l.quantity) + "</td>" +
+            '<td class="r">' + num(l.unit_price) + "</td>" +
+            '<td class="r">' + num(l.amount) + "</td>" +
+            '<td class="r sep"></td>' +
+            '<td class="r">0</td>' +
+            '<td class="r sep">' + num(l.amount) + "</td>" +
+            '<td class="sep">' + esc(noteOf(l)) + "</td>" +
+          "</tr>";
+        }).join("");
+        for (var k = pl.length; k < ROWS; k++) {
+          body += '<tr><td></td><td></td><td></td><td></td><td></td><td></td><td class="r">0</td><td class="sep"></td><td class="r">0</td><td class="r sep">0</td><td class="sep"></td></tr>';
+        }
+        var last = pi === pages.length - 1;
+        html +=
+          '<div class="page">' +
+            '<div class="title">配車日報</div>' +
+            (pages.length > 1 ? '<div class="page-no">' + (pi + 1) + " / " + pages.length + "</div>" : "") +
+            '<div class="head"><div class="who"><span class="k">（車番・運転手）</span><span class="v">' + esc(label) + "</span></div>" +
+              '<div class="date">' + esc(warekiFull(date)) + "</div></div>" +
+            "<table><colgroup>" +
+              '<col style="width:28mm"><col style="width:26mm"><col style="width:28mm"><col style="width:24mm"><col style="width:18mm">' +
+              '<col style="width:20mm"><col style="width:22mm"><col style="width:18mm"><col style="width:20mm"><col style="width:22mm"><col>' +
+            "</colgroup>" +
+            "<thead><tr><th>荷主</th><th>発地</th><th>着地</th><th>品名</th><th>数量</th><th>請求単価</th><th>金額</th>" +
+              '<th class="sep">支払単価</th><th>金額</th><th class="sep">合計</th><th class="sep">備考</th></tr></thead>' +
+            "<tbody>" + body + "</tbody>" +
+            (last ? '<tbody><tr class="foot"><td colspan="4"></td><td>' + num(totalQty) + '</td><td></td><td>' + num(totalAmt) + '</td><td></td><td></td><td>' + num(totalAmt) + "</td><td></td></tr></tbody>" : "") +
+            "</table>" +
+          "</div>";
+      });
+    });
+    document.getElementById("pages").innerHTML = html || '<div class="msg">この運転手の配車はありません。</div>';
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
