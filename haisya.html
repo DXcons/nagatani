@@ -79,6 +79,14 @@
   .add-menu .add-menu-empty { padding: 8px 12px; color: #94a3b8; font-size: 17px; }
   .add-menu .add-menu-link { display: block; border-top: 1px solid var(--border); margin-top: 4px; padding: 10px 12px 6px; font-size: 16px; color: #2563eb; }
   .no-sheet-msg { padding: 28px 8px; color: #64748b; font-size: 19px; }
+  /* 記入完了 */
+  .complete-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+  .btn-complete { background: #16a34a; color: #fff; border-color: #15803d; font-weight: 700; }
+  .btn-complete:hover { background: #15803d; }
+  .complete-hint { color: #64748b; font-size: 16px; }
+  .complete-bar.done { background: #f0fdf4; border: 1px solid #86efac; border-radius: 10px; padding: 8px 12px; }
+  .complete-badge { color: #166534; font-weight: 700; font-size: 18px; }
+  .sheet-card.locked .grid-table input:disabled, .sheet-card.locked .grid-table select:disabled { background: #f8fafc; color: #334155; opacity: 1; -webkit-text-fill-color: #334155; }
   /* 「✎ 荷主を変更」 */
   .change-cust-btn { background: none; border: 1px solid #cbd5e1; border-radius: 8px; padding: 3px 10px; margin-left: 8px; font-size: 15px; font-weight: 700; color: #475569; cursor: pointer; font-family: inherit; vertical-align: middle; }
   .change-cust-btn:hover { background: #f1f5f9; border-color: #94a3b8; }
@@ -445,7 +453,8 @@
       var col = colorOfCustomer(s.customer_id);
       var name = s.customers ? s.customers.name : "(荷主未設定)";
       return '<button type="button" class="customer-tab' + (s.id === activeSheetId ? " active" : "") +
-        '" style="--c:' + col[0] + ';--c-light:' + col[1] + ';" data-sheet-tab="' + s.id + '">' + esc(name) + "</button>";
+        '" style="--c:' + col[0] + ';--c-light:' + col[1] + ';" data-sheet-tab="' + s.id + '"' +
+        (isCompleted(s) ? ' title="記入完了"' : "") + ">" + esc(name) + (isCompleted(s) ? " ✓" : "") + "</button>";
     }).join("") + addSheetTab() + "</div>" +
       (sheets.length ? "" : '<div class="no-sheet-msg">この日の表はまだありません。右上の「＋ 表を追加」タブを押して、荷主を選んでください。</div>');
   }
@@ -671,15 +680,26 @@
             '<span class="assigned-chip">割り当て済み ' + assignedCount + "件</span></span>" +
         "</div>";
 
+      // 記入完了：完了した表は読み取り専用（事務画面・請求書に出る）。「修正する」で完了を取り消す
+      var locked = isCompleted(sheet);
+      var completeBar = locked
+        ? '<div class="complete-bar done"><span class="complete-badge">✅ 記入完了（' + esc(completedLabel(sheet)) + '）　事務画面に表示中</span>' +
+            '<button type="button" class="change-cust-btn" data-reopen-sheet="' + sheet.id + '">✎ 修正する（完了を取り消す）</button></div>'
+        : (completedSupported()
+          ? '<div class="complete-bar"><button type="button" class="btn btn-complete" data-complete-sheet="' + sheet.id + '">✅ この荷主の記入を完了する</button>' +
+              '<span class="complete-hint">押すと事務画面に表示され、請求書に入るようになります</span></div>'
+          : "");
+
       return (
-        '<div class="card sheet-card" data-sheet-id="' + sheet.id + '">' +
+        '<div class="card sheet-card' + (locked ? " locked" : "") + '" data-sheet-id="' + sheet.id + '">' +
           '<div class="sheet-head">' +
-            customerChangeArea(sheet, customerName) +
+            (locked ? '<div class="name">' + esc(customerName) + "</div>" : customerChangeArea(sheet, customerName)) +
             '<div style="display:flex;gap:16px;align-items:center;">' +
               '<button type="button" class="btn btn-orange" data-print-sheet="' + sheet.id + '">🖨 この配送メモを印刷する</button>' +
-              '<button class="del-link" data-delete-sheet="' + sheet.id + '">この荷主を削除</button>' +
+              (locked ? "" : '<button class="del-link" data-delete-sheet="' + sheet.id + '">この荷主を削除</button>') +
             "</div>" +
           "</div>" +
+          completeBar +
           assignBar +
           tabBar +
           '<div class="table-wrap"><table class="grid-table">' +
@@ -691,6 +711,34 @@
         "</div>"
       );
     }).join("");
+
+    // 完了した表は、入力欄・選択欄・ボタンをすべて使えなくする（印刷と「修正する」は除く）
+    container.querySelectorAll(".sheet-card.locked .grid-table input, .sheet-card.locked .grid-table select, .sheet-card.locked .grid-table button, .sheet-card.locked [data-add-blank-sheet]")
+      .forEach(function (el) { el.disabled = true; });
+  }
+
+  // 記入完了の判定（completed_at の列がまだないデータベースでは、完了の機能自体を出さない）
+  function completedSupported() { return sheets.some(function (s) { return "completed_at" in s; }); }
+  function isCompleted(sheet) { return !!(sheet && sheet.completed_at); }
+  function completedLabel(sheet) {
+    var d = new Date(sheet.completed_at);
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  async function setSheetCompleted(sheetId, done) {
+    var sheet = sheets.find(function (s) { return s.id === sheetId; });
+    var name = sheet && sheet.customers ? sheet.customers.name : "この荷主";
+    var msg = done
+      ? "「" + name + "」の記入を完了します。\n事務画面に表示され、請求書に入るようになります。\n（このあと直すときは「修正する」を押してください）"
+      : "「" + name + "」の完了を取り消して、修正できるようにします。\n直して、もう一度「記入を完了する」を押すまで、事務画面・請求書からは外れます。よろしいですか？";
+    if (!confirm(msg)) return;
+    var patch = done ? { completed_at: new Date().toISOString(), completed_by: profile.id } : { completed_at: null, completed_by: null };
+    var { data, error } = await supabaseClient.from("memo_sheets").update(patch).eq("id", sheetId).select();
+    if (error || !data || !data.length) {
+      alert("保存に失敗しました" + (error ? "：" + error.message : "。") + "\n（データベースの設定がまだの可能性があります。migration_2026-12-11_sheet_complete.sql を実行してください）");
+      return;
+    }
+    await loadDate();
   }
 
   async function createSheetWithColumns(customerId) {
@@ -1074,6 +1122,12 @@
       await loadDate();
       return;
     }
+
+    // 記入完了／完了の取り消し
+    var completeId = e.target.getAttribute("data-complete-sheet");
+    if (completeId) { await setSheetCompleted(completeId, true); return; }
+    var reopenId = e.target.getAttribute("data-reopen-sheet");
+    if (reopenId) { await setSheetCompleted(reopenId, false); return; }
 
     // 荷主の変更
     var chgId = e.target.getAttribute("data-change-customer");

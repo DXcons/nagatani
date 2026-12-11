@@ -510,6 +510,16 @@
             "（" + (p.status === "revising" ? "修正中" : "運行中") + "）</li>";
         }).join("") + (pending.length > 10 ? "<li>ほか " + (pending.length - 10) + " 件</li>" : "") + "</ul>");
     }
+    // 配車画面で「記入を完了する」がまだの表（請求書に入っていない）
+    try {
+      var mb = await MemoBilling.loadWithPending({ from: current.period_start, to: current.period_end, customerId: current.customer_id });
+      if (mb.pending.length) {
+        msgs.push("配車画面で記入が完了していない配車メモが " + mb.pending.length + " 日分あります（請求書には含まれていません。完了後に「取り込み直す」を押してください）：<ul>" +
+          mb.pending.slice(0, 10).map(function (p) { return "<li>" + esc(p.date) + "</li>"; }).join("") +
+          (mb.pending.length > 10 ? "<li>ほか " + (mb.pending.length - 10) + " 日</li>" : "") + "</ul>");
+      }
+    } catch (e) { console.warn("記入中の配車メモの確認に失敗しました:", e); }
+
     var noPrice = lines.filter(function (l) { return l.unit_price == null; }).length;
     if (noPrice) msgs.push("単価が未設定の明細が " + noPrice + " 件あります（赤い行）。");
     box.innerHTML = msgs.map(function (m) { return '<div class="warn">⚠ ' + m + "</div>"; }).join("");

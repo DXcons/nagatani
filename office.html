@@ -7,6 +7,8 @@
 <link rel="stylesheet" href="css/style.css">
 <style>
   .badge-memo { background: #ede9fe; color: #5b21b6; }
+  .memo-pending { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; font-size: 18px; }
+  .memo-pending span { color: #a16207; font-size: 16px; }
 </style>
 </head>
 <body>
@@ -60,6 +62,7 @@
   <div id="loading" class="loading-state">読み込み中...</div>
 
   <div id="content" style="display:none;">
+    <div id="memo-pending" class="memo-pending" style="display:none;"></div>
     <div class="table-wrap">
       <table>
         <thead>
@@ -165,6 +168,10 @@
       .on("postgres_changes", { event: "*", schema: "public", table: "dispatch_memo_items" }, function () {
         if (!busy) loadData();
       })
+      // 配車画面で「記入を完了する」が押されたら表示を更新
+      .on("postgres_changes", { event: "*", schema: "public", table: "memo_sheets" }, function () {
+        if (!busy) loadData();
+      })
       .subscribe();
   }
 
@@ -197,11 +204,24 @@
 
     rows = data || [];
     pendingMemos = memoData || [];
+    var memoPending = [];
     try {
-      memoLines = await MemoBilling.load({ from: dateKey, to: dateKey });
+      var mb = await MemoBilling.loadWithPending({ from: dateKey, to: dateKey });
+      memoLines = mb.lines;
+      memoPending = mb.pending;
     } catch (e) {
       console.error("配車メモの取得に失敗しました:", e);
       memoLines = [];
+    }
+    // 配車画面で「記入を完了する」がまだの荷主（ここには出さない）
+    var pendEl = document.getElementById("memo-pending");
+    if (memoPending.length) {
+      pendEl.style.display = "block";
+      pendEl.innerHTML = "✏️ 配車画面で記入中の荷主：<strong>" +
+        memoPending.map(function (p) { return esc(p.customer_name || "(荷主未設定)"); }).join("、") +
+        "</strong>　<span>（配車担当が「この荷主の記入を完了する」を押すと、下の表に出ます）</span>";
+    } else {
+      pendEl.style.display = "none";
     }
     renderMemoPanel();
     renderFeed();

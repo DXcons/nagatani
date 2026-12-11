@@ -15,6 +15,13 @@ var MemoBilling = (function () {
   // 戻り値: [{ date, customer_id, customer_name, origin, destination, item_name, quantity, unit_price, amount,
   //            note, driver_name, vehicle_no, memo_destination, memo_item_name, sheet_id, item_id }]
   async function load(opts) {
+    return (await loadWithPending(opts)).lines;
+  }
+
+  // 記入完了（memo_sheets.completed_at）の表の個数だけを lines に入れる。
+  // 個数は入っているがまだ完了していない表は pending に [{ date, customer_name, sheet_id }] で返す
+  // （completed_at の列がまだないデータベースでは、従来どおり全部を完了扱い）
+  async function loadWithPending(opts) {
     var q = supabaseClient.from("dispatch_memo_items")
       .select("id, memo_date, customer_id, memo_sheet_id, origin, destination, item_name, quantity, note, assigned, customers(name)")
       .gte("memo_date", opts.from).lte("memo_date", opts.to)
@@ -24,10 +31,26 @@ var MemoBilling = (function () {
     var { data: items, error } = await q;
     if (error) throw error;
     items = (items || []).filter(function (it) { return it.quantity != null && Number(it.quantity) !== 0; });
-    if (!items.length) return [];
+    if (!items.length) return { lines: [], pending: [] };
 
-    var sheetIds = [];
-    items.forEach(function (it) { if (sheetIds.indexOf(it.memo_sheet_id) === -1) sheetIds.push(it.memo_sheet_id); });
+    var allSheetIds = [];
+    items.forEach(function (it) { if (allSheetIds.indexOf(it.memo_sheet_id) === -1) allSheetIds.push(it.memo_sheet_id); });
+
+    // 記入完了の確認
+    var { data: sheetRows, error: se } = await supabaseClient.from("memo_sheets").select("*, customers(name)").in("id", allSheetIds);
+    if (se) throw se;
+    sheetRows = sheetRows || [];
+    var hasCol = sheetRows.some(function (s) { return "completed_at" in s; });
+    var done = {}, pending = [];
+    sheetRows.forEach(function (s) {
+      if (!hasCol || s.completed_at) done[s.id] = true;
+      else pending.push({ date: s.memo_date, customer_name: s.customers ? s.customers.name : "", sheet_id: s.id });
+    });
+    pending.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    items = items.filter(function (it) { return done[it.memo_sheet_id]; });
+    if (!items.length) return { lines: [], pending: pending };
+
+    var sheetIds = allSheetIds.filter(function (id) { return done[id]; });
 
     var res = await Promise.all([
       supabaseClient.from("memo_sheet_rates").select("sheet_id, rate_group, item_name, unit_price").in("sheet_id", sheetIds).limit(10000),
@@ -70,7 +93,7 @@ var MemoBilling = (function () {
       return (boxOrder[a.item_name] == null ? 999 : boxOrder[a.item_name]) - (boxOrder[b.item_name] == null ? 999 : boxOrder[b.item_name]);
     });
 
-    return items.map(function (it) {
+    var lines = items.map(function (it) {
       var dest = destInv[it.destination] || it.destination;
       var item = boxInv[it.item_name] || it.item_name;
       var price = rateMap[it.memo_sheet_id + "|" + groupOf(it.destination) + "|" + it.item_name];
@@ -88,7 +111,8 @@ var MemoBilling = (function () {
         memo_destination: it.destination, memo_item_name: it.item_name, sheet_id: it.memo_sheet_id, item_id: it.id
       };
     });
+    return { lines: lines, pending: pending };
   }
 
-  return { load: load };
+  return { load: load, loadWithPending: loadWithPending };
 })();

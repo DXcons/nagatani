@@ -404,8 +404,10 @@ var DocArchive = (function () {
   async function syncMemos(docMap, result, progress) {
     var recentFrom = addDays(today(), -CHANGE_CHECK_DAYS);
     var sheets = await fetchAll(function () {
-      return supabaseClient.from("memo_sheets").select("id, memo_date, customer_id, customers(name)").order("id");
+      return supabaseClient.from("memo_sheets").select("*, customers(name)").order("id");
     });
+    // 記入完了の表だけを控えとして記録する（completed_at の列がないデータベースでは全部）
+    sheets = sheets.filter(function (s) { return !("completed_at" in s) || s.completed_at; });
     var targets = sheets.filter(function (s) { return needsCheck(docMap["memo:" + s.id], s.memo_date, recentFrom); });
     if (targets.length === 0) return;
 
