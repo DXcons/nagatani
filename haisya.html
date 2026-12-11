@@ -12,8 +12,9 @@
   .del-link { color: #dc2626; background: none; border: none; cursor: pointer; font-size: 20px; padding: 0; font-family: inherit; }
   .grid-table th, .grid-table td { text-align: center; }
   .grid-table th:first-child, .grid-table td:first-child { text-align: left; white-space: nowrap; }
-  .grid-table input[type="number"] { width: 70px; text-align: right; }
-  .grid-table input[type="text"], .grid-table input:not([type]) { width: 130px; }
+  /* 数字の欄は type="text"（矢印キー・マウスホイールで数字が増減しないように。2026-12-11） */
+  .grid-table input.num { width: 70px; text-align: right; }
+  .grid-table input[type="text"]:not(.num), .grid-table input:not([type]) { width: 130px; }
   .col-head-name { display: inline-flex; align-items: center; gap: 4px; }
   .add-col-select { padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 20px; width: 130px; }
   /* 左のメニュー（.side-nav）は css/style.css に移動（事務画面と共通。2026-12-11） */
@@ -253,6 +254,7 @@
     });
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("sheets-container").addEventListener("change", onContainerChange);
+    document.getElementById("sheets-container").addEventListener("keydown", onGridKeydown);
     document.getElementById("sheets-container").addEventListener("click", onContainerClick);
 
     subscribeRealtime();
@@ -602,9 +604,9 @@
           var qty = it && it.quantity != null ? Number(it.quantity) : null;
           if (qty != null) rowSum += qty;
           if (it && it.assigned) {
-            return '<td class="assigned-cell"><input type="number" value="' + (qty == null ? "" : qty) + '" disabled title="割り当て済み（変更は事務へ）"></td>';
+            return '<td class="assigned-cell"><input type="text" class="num" value="' + (qty == null ? "" : qty) + '" disabled title="割り当て済み（変更は事務へ）"></td>';
           }
-          return '<td><input type="number" step="any" data-cell data-dest="' + esc(c.destination) + '" value="' + (qty == null ? "" : qty) + '"></td>';
+          return '<td><input type="text" inputmode="decimal" autocomplete="off" class="num" data-cell data-dest="' + esc(c.destination) + '" value="' + (qty == null ? "" : qty) + '"></td>';
         }).join("");
         var rate = findRate(sheet.id, activeTab, name);
         var unitPrice = rate && rate.unit_price != null ? rate.unit_price : "";
@@ -614,7 +616,7 @@
           '<button class="del-link" data-delete-row-sheet="' + sheet.id + '" data-delete-row-name="' + esc(name) + '">✕</button>';
         return (
           '<tr data-fixed-item="' + esc(name) + '"><td>' + esc(name) + "</td>" +
-          '<td><input type="number" step="any" data-rate value="' + unitPrice + '" placeholder="' + tabPlaceholder + '"></td>' +
+          '<td><input type="text" inputmode="decimal" autocomplete="off" class="num" data-rate value="' + unitPrice + '" placeholder="' + tabPlaceholder + '"></td>' +
           cells + "<td>" + rowDeleteBtn + "</td>" +
           '<td class="amount-cell">' + rowSum + "</td>" +
           '<td class="amount-cell">' + yen(rowAmount) + "</td></tr>"
@@ -636,10 +638,10 @@
       var blankSlots = getBlankSlots(sheet.id, activeTab);
       var blankRows = blankSlots.map(function (slotId) {
         var blankCells = cols.map(function (c) {
-          return '<td><input type="number" step="any" data-cell data-dest="' + esc(c.destination) + '"></td>';
+          return '<td><input type="text" inputmode="decimal" autocomplete="off" class="num" data-cell data-dest="' + esc(c.destination) + '"></td>';
         }).join("");
         return '<tr data-blank-slot="' + slotId + '"><td><input type="text" list="boxtype-list-' + sheet.id + '" data-blank-item placeholder="品名を選択 or 入力"></td>' +
-          '<td><input type="number" step="any" data-rate placeholder="' + tabPlaceholder + '"></td>' +
+          '<td><input type="text" inputmode="decimal" autocomplete="off" class="num" data-rate placeholder="' + tabPlaceholder + '"></td>' +
           blankCells +
           '<td><button class="del-link" data-delete-blank-sheet="' + sheet.id + '" data-delete-blank-tab="' + activeTab + '" data-delete-blank-slot="' + slotId + '">✕</button></td>' +
           '<td class="amount-cell">0</td><td class="amount-cell">¥0</td></tr>';
@@ -789,8 +791,8 @@
     var sheet = sheets.find(function (s) { return s.id === sheetId; });
     var existing = findItem(sheetId, itemName, destName);
     if (existing && existing.assigned) { alert("この個数はすでに運転手に割り当て済みです。変更は事務に連絡してください。"); await loadDate(); return; }
-    var raw = td.value;
-    var qty = raw === "" ? null : Number(raw);
+    var qty = parseNum(td.value);
+    if (qty === undefined) { alert("個数は数字で入力してください。"); td.value = existing && existing.quantity != null ? existing.quantity : ""; return; }
 
     if (qty === null) {
       if (existing) await supabaseClient.from("dispatch_memo_items").delete().eq("id", existing.id);
@@ -808,6 +810,59 @@
     await loadDate();
   }
 
+  // 数字の欄の値を読む。全角数字・カンマ・空白も受け付ける。空欄は null、数字でなければ undefined
+  function parseNum(raw) {
+    var s = String(raw == null ? "" : raw)
+      .replace(/[０-９．－]/g, function (ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+      .replace(/[,，\s　]/g, "");
+    if (s === "") return null;
+    if (!/^-?\d*\.?\d+$/.test(s)) return undefined;
+    return Number(s);
+  }
+
+  // Excel のように矢印キー・Enter で表の中を移動する（2026-12-11）
+  //   ↑↓：上下の行へ　←→：左右の欄へ（文字の欄は、カーソルが端にあるときだけ）　Enter：下の行へ（Shift+Enter で上）
+  function onGridKeydown(e) {
+    var el = e.target;
+    if (el.tagName !== "INPUT" || !el.closest(".grid-table")) return;
+    if (e.isComposing || e.keyCode === 229) return;   // 日本語入力の変換中は何もしない
+    var key = e.key;
+    if (key === "Enter") key = e.shiftKey ? "ArrowUp" : "ArrowDown";
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].indexOf(key) === -1) return;
+
+    // 品名などの文字の欄では、←→ はカーソルが端にあるときだけ移動（途中なら文字の中を動く）
+    if ((key === "ArrowLeft" || key === "ArrowRight") && !el.classList.contains("num")) {
+      try {
+        if (key === "ArrowLeft" && el.selectionStart > 0) return;
+        if (key === "ArrowRight" && el.selectionEnd < el.value.length) return;
+      } catch (err) { /* 選択位置を持たない欄 */ }
+    }
+    // 候補リスト付きの欄（品名）は ↑↓ で候補を選ぶので、そのままにする
+    if ((key === "ArrowUp" || key === "ArrowDown") && el.hasAttribute("list") && e.key !== "Enter") return;
+
+    var td = el.closest("td");
+    var tr = td.parentElement;
+    var target = null;
+    if (key === "ArrowLeft" || key === "ArrowRight") {
+      var cells = Array.prototype.slice.call(tr.querySelectorAll("input:not([disabled])"));
+      var i = cells.indexOf(el);
+      target = cells[i + (key === "ArrowRight" ? 1 : -1)];
+    } else {
+      var col = Array.prototype.indexOf.call(tr.children, td);
+      var row = tr;
+      while (!target) {
+        row = key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+        if (!row) break;
+        var cell = row.children[col];
+        if (cell && cell.colSpan === 1) target = cell.querySelector("input:not([disabled])");
+      }
+    }
+    e.preventDefault();   // 数字の増減・候補の表示などをさせない
+    if (!target) return;
+    target.focus();
+    if (target.select) target.select();   // Excel と同じく、移った先は上書き入力できる状態に
+  }
+
   async function onRateChange(e) {
     var td = e.target;
     var tr = td.closest("tr");
@@ -818,8 +873,8 @@
 
     var activeTab = activeTabBySheet[sheetId];
     var existing = findRate(sheetId, activeTab, itemName);
-    var raw = td.value;
-    var price = raw === "" ? null : Number(raw);
+    var price = parseNum(td.value);
+    if (price === undefined) { alert("単価は数字で入力してください。"); td.value = existing && existing.unit_price != null ? existing.unit_price : ""; return; }
 
     if (price === null) {
       if (existing) await supabaseClient.from("memo_sheet_rates").delete().eq("id", existing.id);
