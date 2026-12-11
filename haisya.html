@@ -135,13 +135,12 @@
   <a href="drivers.html" title="運転手を追加・削除する">👤 運転手一覧</a>
   <a href="destinations.html" title="配送先（着地）を追加・削除する">📍 配送先一覧</a>
   <a href="box_types.html" title="品名を追加・削除する">📦 品名一覧</a>
-  <a href="driver_log.html" class="strong" title="ドライバーの運転実績（過去1週間）">🚚 ドライバ管理</a>
+  <a href="driver_log.html" title="ドライバーの運転実績（過去1週間）">🚚 ドライバ管理</a>
 </aside>
 
 <div class="container with-side">
   <div class="page-header">
     <div>
-      <div class="who" id="haisya-name-display">-</div>
       <div class="date" id="date-display"></div>
     </div>
     <div class="toolbar">
@@ -234,7 +233,6 @@
   async function init() {
     profile = await requireProfile("haisya");
     if (!profile) return;
-    document.getElementById("haisya-name-display").textContent = profile.name + " さん";
     document.getElementById("date-input").value = todayKey();
 
     var [{ data: customerRows }, { data: destRows }, { data: boxRows }, { data: driverRows }] = await Promise.all([

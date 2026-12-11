@@ -21,7 +21,7 @@
 
 <aside class="side-nav">
   <div class="side-nav-title">メニュー</div>
-  <a href="invoices.html" class="strong" title="請求書を作る・発行する">🧾 請求書作成</a>
+  <a href="invoices.html" title="請求書を作る・発行する">🧾 請求書作成</a>
   <a href="docs.html" title="配車メモ・請求書の控えとバックアップ">🗂 書類保管</a>
   <a href="customers.html" title="荷主を追加・削除する">🏷 荷主一覧</a>
   <a href="drivers.html" title="運転手を追加・削除する">👤 運転手一覧</a>
@@ -31,7 +31,6 @@
 <div class="container with-side">
   <div class="page-header">
     <div>
-      <div class="who" id="office-name-display">-</div>
       <div class="date" id="office-date-display"></div>
     </div>
     <div class="toolbar">
@@ -117,7 +116,6 @@
   async function init() {
     profile = await requireProfile("office");
     if (!profile) return;
-    document.getElementById("office-name-display").textContent = profile.name + " さん";
     document.getElementById("date-input").value = todayKey();
 
     var [{ data: driverRows }, { data: rateRows }, { data: destRows }, { data: boxRows }] = await Promise.all([
