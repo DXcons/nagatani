@@ -16,14 +16,13 @@
   .grid-table input[type="text"], .grid-table input:not([type]) { width: 130px; }
   .col-head-name { display: inline-flex; align-items: center; gap: 4px; }
   .add-col-select { padding: 6px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 20px; width: 130px; }
-  .add-sheet-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
-  .tab-bar { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+  /* 単価グループ（200円・250円…）のタブ：荷主のタブと同じ形・荷主の色で、ひと回り小さく */
+  .tab-bar { display: flex; gap: 4px; flex-wrap: wrap; align-items: flex-end; border-bottom: 3px solid var(--c, #2563eb); margin-bottom: 12px; }
   .tab-btn {
-    padding: 6px 14px; border-radius: 999px; border: 1px solid var(--border); background: #fff;
-    cursor: pointer; font-size: 20px; font-family: inherit; color: #475569;
+    padding: 7px 20px; border-radius: 10px 10px 0 0; border: 2px solid var(--c, #2563eb); border-bottom: none;
+    background: var(--c-light, #dbeafe); color: var(--c, #2563eb); font-size: 18px; font-weight: 700; cursor: pointer; font-family: inherit;
   }
-  .tab-btn.active { background: #2563eb; color: #fff; border-color: #2563eb; }
-  .tab-btn { font-weight: 700; padding: 8px 18px; }
+  .tab-btn.active { background: var(--c, #2563eb); color: #fff; padding-top: 10px; }
 
   /* 配車メモの表：文字は大きくせず太字で読みやすく（列が多いため） */
   .grid-table { overflow: visible; border-radius: 0; }
@@ -60,6 +59,23 @@
   }
   .customer-tab.active { background: var(--c); color: #fff; padding-top: 14px; }
   .sheet-card { border-top-left-radius: 0; border-top-right-radius: 0; border-top: none; }
+  /* 「＋ 表を追加」タブ（白）と、押すと出る荷主の一覧。タブが増えたら2段目に折り返す */
+  .add-tab-wrap { position: relative; }
+  .customer-tab.add-tab { background: #fff; color: #2563eb; border: 2px dashed #93c5fd; border-bottom: none; }
+  .customer-tab.add-tab:hover, .customer-tab.add-tab.open { background: #eff6ff; border-style: solid; border-color: #2563eb; }
+  .add-menu {
+    position: absolute; top: 100%; left: 0; z-index: 30; margin-top: 4px; min-width: 240px; max-height: 380px; overflow-y: auto;
+    background: #fff; border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.18); padding: 6px;
+  }
+  .add-menu .add-menu-title { font-size: 15px; color: #64748b; padding: 4px 8px 6px; }
+  .add-menu button {
+    display: block; width: 100%; text-align: left; padding: 10px 12px; border: none; background: none; border-radius: 8px;
+    font-size: 19px; font-weight: 700; font-family: inherit; cursor: pointer; color: #0f172a;
+  }
+  .add-menu button:hover { background: #eff6ff; color: #1d4ed8; }
+  .add-menu .add-menu-empty { padding: 8px 12px; color: #94a3b8; font-size: 17px; }
+  .add-menu .add-menu-link { display: block; border-top: 1px solid var(--border); margin-top: 4px; padding: 10px 12px 6px; font-size: 16px; color: #2563eb; }
+  .no-sheet-msg { padding: 28px 8px; color: #64748b; font-size: 19px; }
 
   /* 割り当て */
   .assign-bar { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
@@ -122,14 +138,10 @@
     </div>
   </div>
 
-  <div class="add-sheet-bar">
-    <select id="add-sheet-customer" style="padding:8px;border:1px solid #e2e8f0;border-radius:8px;min-width:180px;"></select>
-    <button class="btn btn-primary btn-small" id="add-sheet-btn">＋ 新しい表を追加</button>
-  </div>
-
+  <!-- 表の追加は、荷主タブの右端の「＋ 表を追加」タブから（2026-12-11） -->
   <div id="loading" class="loading-state">読み込み中...</div>
   <div id="sheets-container" style="display:none;"></div>
-  <div id="empty-state" class="empty-state" style="display:none;">この日の表はまだありません。上の「＋ 新しい表を追加」から荷主を選んで作成してください。</div>
+  <div id="empty-state" class="empty-state" style="display:none;"></div>
 </div>
 
 <div id="print-area"></div>
@@ -158,6 +170,7 @@
   var channel = null;
   var driversMaster = [];
   var tripStatus = null;        // 運行中・遠方帰りの判定（js/trips.js）
+  var addMenuOpen = false;      // 「＋ 表を追加」の荷主一覧を開いているか
   var activeSheetId = null;     // 今表示している荷主の表
   var lastCreatedSheetId = null;
   var busy = false;            // まとめて割り当て中は、画面の自動再読み込みを止める
@@ -222,7 +235,10 @@
     driversMaster = driverRows || [];
 
     document.getElementById("date-input").addEventListener("change", loadDate);
-    document.getElementById("add-sheet-btn").addEventListener("click", onAddSheet);
+    // 「＋ 表を追加」の一覧は、外側をクリックしたら閉じる
+    document.addEventListener("click", function (e) {
+      if (addMenuOpen && !e.target.closest(".add-tab-wrap")) { addMenuOpen = false; render(); }
+    });
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("sheets-container").addEventListener("change", onContainerChange);
     document.getElementById("sheets-container").addEventListener("click", onContainerClick);
@@ -353,24 +369,19 @@
     }
     if (stale()) return;
 
-    renderAddSheetSelect();
+    addMenuOpen = false;
     render();
 
     document.getElementById("loading").style.display = "none";
-    if (sheets.length === 0) {
-      document.getElementById("empty-state").style.display = "block";
-    } else {
-      document.getElementById("sheets-container").style.display = "block";
-    }
+    // 表が1つもない日も、「＋ 表を追加」タブを出すために表示する
+    document.getElementById("sheets-container").style.display = "block";
   }
 
-  function renderAddSheetSelect() {
+  // まだ表のない荷主（「＋ 表を追加」の一覧に出す）
+  function availableCustomers() {
     var usedCustomerIds = {};
     sheets.forEach(function (s) { usedCustomerIds[s.customer_id] = true; });
-    var available = customers.filter(function (c) { return !usedCustomerIds[c.id]; });
-    var sel = document.getElementById("add-sheet-customer");
-    sel.innerHTML = '<option value="">(荷主を選択)</option>' +
-      available.map(function (c) { return '<option value="' + c.id + '">' + esc(c.name) + "</option>"; }).join("");
+    return customers.filter(function (c) { return !usedCustomerIds[c.id]; });
   }
 
   function defaultRowNames() {
@@ -416,7 +427,23 @@
       var name = s.customers ? s.customers.name : "(荷主未設定)";
       return '<button type="button" class="customer-tab' + (s.id === activeSheetId ? " active" : "") +
         '" style="--c:' + col[0] + ';--c-light:' + col[1] + ';" data-sheet-tab="' + s.id + '">' + esc(name) + "</button>";
-    }).join("") + "</div>";
+    }).join("") + addSheetTab() + "</div>" +
+      (sheets.length ? "" : '<div class="no-sheet-msg">この日の表はまだありません。右上の「＋ 表を追加」タブを押して、荷主を選んでください。</div>');
+  }
+
+  // 荷主タブの右端の「＋ 表を追加」タブ。押すと、まだ表のない荷主の一覧が出る
+  function addSheetTab() {
+    var menu = "";
+    if (addMenuOpen) {
+      var avail = availableCustomers();
+      menu = '<div class="add-menu"><div class="add-menu-title">どの荷主の表を追加しますか？</div>' +
+        (avail.length
+          ? avail.map(function (c) { return '<button type="button" data-add-customer="' + c.id + '">' + esc(c.name) + "</button>"; }).join("")
+          : '<div class="add-menu-empty">追加できる荷主がありません（この日は全員分の表があります）</div>') +
+        '<a class="add-menu-link" href="customers.html">＋ 新しい荷主を登録する</a></div>';
+    }
+    return '<div class="add-tab-wrap"><button type="button" class="customer-tab add-tab' + (addMenuOpen ? " open" : "") +
+      '" data-add-tab="1" title="新しい荷主の表を追加します">＋ 表を追加</button>' + menu + "</div>";
   }
 
   var STATUS_MARK = { away: "🔴", back: "🟠", prev: "🔵" };
@@ -464,7 +491,8 @@
         return !usedDestNames[d.name] && groupOfDestination(d.name) === activeTab;
       });
 
-      var tabBar = '<div class="tab-bar">' + TABS.map(function (t) {
+      var sheetColor = colorOfCustomer(sheet.customer_id);
+      var tabBar = '<div class="tab-bar" style="--c:' + sheetColor[0] + ";--c-light:" + sheetColor[1] + ';">' + TABS.map(function (t) {
         return '<button type="button" class="tab-btn' + (t === activeTab ? " active" : "") +
           '" data-tab-for="' + sheet.id + '" data-tab-name="' + t + '">' + t + "</button>";
       }).join("") + "</div>";
@@ -600,9 +628,8 @@
     return null;
   }
 
-  async function onAddSheet() {
-    var customerId = document.getElementById("add-sheet-customer").value;
-    if (!customerId) { alert("荷主を選択してください。"); return; }
+  async function onAddSheet(customerId) {
+    if (!customerId) return;
     var error = await createSheetWithColumns(customerId);
     if (error) { alert("表の作成に失敗しました: " + error.message); return; }
     activeSheetId = lastCreatedSheetId;   // 作った表のタブを開く
@@ -822,6 +849,18 @@
 
     var bulkSheetId = e.target.getAttribute("data-bulk-assign");
     if (bulkSheetId) { await onBulkAssign(bulkSheetId, e.target); return; }
+
+    if (e.target.hasAttribute("data-add-tab")) {
+      addMenuOpen = !addMenuOpen;
+      render();
+      return;
+    }
+    var addCustomerId = e.target.getAttribute("data-add-customer");
+    if (addCustomerId) {
+      addMenuOpen = false;
+      await onAddSheet(addCustomerId);
+      return;
+    }
 
     var sheetTab = e.target.getAttribute("data-sheet-tab");
     if (sheetTab) {
