@@ -307,12 +307,12 @@
     var groups = [];
     var index = {};
     src.forEach(function (r) {
-      var key = [r.date, r.origin || "", r.destination || "", r.item_name || "", r.unit_price == null ? "" : r.unit_price, r.note || ""].join("|");
+      var key = [r.date, r.origin || "", r.destination || "", r.item_name || "", r.unit || "個", r.unit_price == null ? "" : r.unit_price, r.note || ""].join("|");
       if (index[key] === undefined) {
         index[key] = groups.length;
         groups.push({
           line_date: r.date, origin: r.origin, destination: r.destination,
-          item_name: r.item_name, quantity: 0, unit_price: r.unit_price, note: r.note
+          item_name: r.item_name, quantity: 0, unit: r.unit || "個", unit_price: r.unit_price, note: r.note
         });
       }
       groups[index[key]].quantity += Number(r.quantity || 0);
@@ -325,7 +325,7 @@
       var payload = groups.map(function (g, i) {
         return {
           invoice_id: current.id, seq: i, line_date: g.line_date, origin: g.origin, destination: g.destination,
-          item_name: g.item_name, quantity: g.quantity, unit: "個", unit_price: g.unit_price, note: g.note, source: "report"
+          item_name: g.item_name, quantity: g.quantity, unit: g.unit || "個", unit_price: g.unit_price, note: g.note, source: "report"
         };
       });
       var { error: insErr } = await supabaseClient.from("invoice_lines").insert(payload);

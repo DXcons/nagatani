@@ -79,6 +79,20 @@
   .add-menu .add-menu-empty { padding: 8px 12px; color: #94a3b8; font-size: 17px; }
   .add-menu .add-menu-link { display: block; border-top: 1px solid var(--border); margin-top: 4px; padding: 10px 12px 6px; font-size: 16px; color: #2563eb; }
   .no-sheet-msg { padding: 28px 8px; color: #64748b; font-size: 19px; }
+  /* 大口 */
+  .tab-btn.bulk { margin-left: 14px; }
+  .bulk-help { color: #475569; font-size: 16px; margin: 0 0 8px; }
+  .bulk-table th { white-space: nowrap; }
+  .bulk-table th.bk, .bulk-table td.bk { background: #fff7ed !important; }
+  .bulk-table th.fr, .bulk-table td.fr { background: #f0f9ff !important; }
+  .bulk-table td.amt { text-align: right; white-space: nowrap; }
+  .bulk-table .warn-txt { color: #dc2626; font-size: 13px; }
+  .bulk-table td.bulk-empty { color: #94a3b8; text-align: center; padding: 18px; font-weight: 400; }
+  .bulk-table tfoot td { font-weight: 700; background: #f8fafc; }
+  .bulk-table .driver-select { min-width: 110px; }
+  .bulk-table input.num { width: 64px; }
+  .bulk-table input.num[data-bulk-field="bulk_price"] { width: 92px; }
+  .bulk-table th, .bulk-table td { padding: 5px 4px; }
   /* 記入完了 */
   .complete-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
   .btn-complete { background: #16a34a; color: #fff; border-color: #15803d; font-weight: 700; }
@@ -184,6 +198,9 @@
   var itemsBySheet = {};
   var ratesBySheet = {};
   var blocksBySheet = {};
+  var bulkBySheet = {};         // 大口の便（memo_bulk_items）
+  var bulkSupported = false;    // 大口の表がデータベースにあるか
+  var BULK_TAB = "大口";
   var activeTabBySheet = {};
   var extraBlankRows = {};
   var blankSlotSeq = 0;
@@ -277,6 +294,7 @@
       .on("postgres_changes", { event: "*", schema: "public", table: "memo_sheet_columns" }, function () { if (!busy) loadDate(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "memo_sheet_rates" }, function () { if (!busy) loadDate(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "memo_sheet_blocks" }, function () { if (!busy) loadDate(); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "memo_bulk_items" }, function () { if (!busy) loadDate(); })
       .subscribe();
   }
 
@@ -324,6 +342,7 @@
     itemsBySheet = {};
     ratesBySheet = {};
     blocksBySheet = {};
+    bulkBySheet = {};
     if (sheets.length > 0) {
       var sheetIds = sheets.map(function (s) { return s.id; });
       var [{ data: colRows }, { data: itemRows }, { data: rateRows }, { data: blockRows }] = await Promise.all([
@@ -332,7 +351,14 @@
         supabaseClient.from("memo_sheet_rates").select("*").in("sheet_id", sheetIds),
         supabaseClient.from("memo_sheet_blocks").select("*").in("sheet_id", sheetIds)
       ]);
+      // 大口（表がまだないデータベースでは「大口」タブを出さない）
+      var bulkRes = await supabaseClient.from("memo_bulk_items").select("*").in("sheet_id", sheetIds).order("sort_order").order("created_at");
       if (stale()) return;
+      bulkSupported = !bulkRes.error;
+      (bulkRes.data || []).forEach(function (b) {
+        if (!bulkBySheet[b.sheet_id]) bulkBySheet[b.sheet_id] = [];
+        bulkBySheet[b.sheet_id].push(b);
+      });
       (colRows || []).forEach(function (c) {
         if (!columnsBySheet[c.sheet_id]) columnsBySheet[c.sheet_id] = [];
         columnsBySheet[c.sheet_id].push(c);
@@ -521,7 +547,7 @@
   function uiKeyOf(el) {
     var tr = el.closest("tr");
     var parts = [];
-    ["data-dest", "data-rate", "data-note", "data-driver-col", "data-blank-item", "data-add-col-for"].forEach(function (a) {
+    ["data-dest", "data-rate", "data-note", "data-driver-col", "data-blank-item", "data-add-col-for", "data-bulk-id", "data-bulk-field"].forEach(function (a) {
       if (el.hasAttribute(a)) parts.push(a + "=" + el.getAttribute(a));
     });
     if (!parts.length) return null;
@@ -582,9 +608,13 @@
       });
 
       var sheetColor = colorOfCustomer(sheet.customer_id);
-      var tabBar = '<div class="tab-bar" style="--c:' + sheetColor[0] + ";--c-light:" + sheetColor[1] + ';">' + TABS.map(function (t) {
-        return '<button type="button" class="tab-btn' + (t === activeTab ? " active" : "") +
-          '" data-tab-for="' + sheet.id + '" data-tab-name="' + t + '">' + t + "</button>";
+      if (activeTab === BULK_TAB && !bulkSupported) { activeTab = activeTabBySheet[sheet.id] = TABS[0]; }
+      var isBulk = activeTab === BULK_TAB;
+      var bulkCount = (bulkBySheet[sheet.id] || []).length;
+      var tabBar = '<div class="tab-bar" style="--c:' + sheetColor[0] + ";--c-light:" + sheetColor[1] + ';">' + TABS.concat(bulkSupported ? [BULK_TAB] : []).map(function (t) {
+        var label = t === BULK_TAB ? "🚛 大口" + (bulkCount ? "（" + bulkCount + "便）" : "") : t;
+        return '<button type="button" class="tab-btn' + (t === BULK_TAB ? " bulk" : "") + (t === activeTab ? " active" : "") +
+          '" data-tab-for="' + sheet.id + '" data-tab-name="' + t + '">' + label + "</button>";
       }).join("") + "</div>";
 
       var headerCols = cols.map(function (c) {
@@ -702,18 +732,19 @@
           completeBar +
           assignBar +
           tabBar +
+          (isBulk ? bulkEditorHtml(sheet) :
           '<div class="table-wrap"><table class="grid-table">' +
             "<thead><tr><th>品名＼着地</th><th>単価</th>" + headerCols + addColSelect + "<th>個数横合計</th><th>合計金額</th></tr></thead>" +
             "<tbody>" + driverRow + bodyRows + blankRows + footerRow + noteRow + "</tbody>" +
           "</table></div>" +
           addRowBar +
-          datalist +
+          datalist) +
         "</div>"
       );
     }).join("");
 
     // 完了した表は、入力欄・選択欄・ボタンをすべて使えなくする（印刷と「修正する」は除く）
-    container.querySelectorAll(".sheet-card.locked .grid-table input, .sheet-card.locked .grid-table select, .sheet-card.locked .grid-table button, .sheet-card.locked [data-add-blank-sheet]")
+    container.querySelectorAll(".sheet-card.locked .grid-table input, .sheet-card.locked .grid-table select, .sheet-card.locked .grid-table button, .sheet-card.locked [data-add-blank-sheet], .sheet-card.locked [data-add-bulk]")
       .forEach(function (el) { el.disabled = true; });
   }
 
@@ -784,6 +815,123 @@
     await loadDate();
   }
 
+  // ============================================================
+  // 大口（2026-12-11）：決まった価格・単位がないので、1便ずつ直接記入する
+  //   1行 = 1便。大口の分（数量・単位・単価）＋ 積んだ個数（控え）＋ 端数（小口の個数・単価）＋ 運転手
+  // ============================================================
+  var BULK_NUM_FIELDS = ["bulk_qty", "bulk_price", "box_count", "frac_qty", "frac_price"];
+  function bnum(v) { return v === null || v === undefined || v === "" ? null : Number(v); }
+  function yenOrBlank(n) { return n == null ? "" : "¥" + Number(n).toLocaleString("ja-JP"); }
+
+  function bulkEditorHtml(sheet) {
+    var list = bulkBySheet[sheet.id] || [];
+    var numInput = function (b, f, ph) {
+      return '<input type="text" inputmode="decimal" autocomplete="off" class="num" data-bulk-id="' + b.id + '" data-bulk-field="' + f + '" value="' +
+        (b[f] == null ? "" : esc(b[f])) + '"' + (ph ? ' placeholder="' + ph + '"' : "") + ">";
+    };
+    var textInput = function (b, f, listId, w) {
+      return '<input type="text" autocomplete="off" data-bulk-id="' + b.id + '" data-bulk-field="' + f + '" value="' + esc(b[f] || "") + '"' +
+        (listId ? ' list="' + listId + '"' : "") + ' style="width:' + (w || 130) + 'px;">';
+    };
+    var sum = { bulk: 0, frac: 0, boxes: 0 };
+    var rowsHtml = list.map(function (b) {
+      var bq = bnum(b.bulk_qty), bp = bnum(b.bulk_price), fq = bnum(b.frac_qty), fp = bnum(b.frac_price);
+      var bulkAmt = bp == null ? null : (bq == null ? 1 : bq) * bp;
+      var fracAmt = fq && fp != null ? fq * fp : (fq ? null : 0);
+      sum.bulk += bulkAmt || 0; sum.frac += fracAmt || 0; sum.boxes += (bnum(b.box_count) || 0) + (fq || 0);
+      var noteHtml = driverNote(b.driver_id);
+      return "<tr>" +
+        "<td>" + textInput(b, "destination", "bulk-dest-list", 120) + "</td>" +
+        "<td>" + textInput(b, "item_name", "bulk-item-list", 80) + "</td>" +
+        '<td class="bk">' + numInput(b, "bulk_qty", "1") + "</td>" +
+        '<td class="bk">' + textInput(b, "bulk_unit", "bulk-unit-list", 60) + "</td>" +
+        '<td class="bk">' + numInput(b, "bulk_price", "金額") + "</td>" +
+        '<td class="bk amt">' + (bulkAmt == null ? '<span class="warn-txt">単価未入力</span>' : yenOrBlank(bulkAmt)) + "</td>" +
+        "<td>" + numInput(b, "box_count", "個") + "</td>" +
+        '<td class="fr">' + numInput(b, "frac_qty", "個") + "</td>" +
+        '<td class="fr">' + numInput(b, "frac_price", "単価") + "</td>" +
+        '<td class="fr amt">' + (fracAmt == null ? '<span class="warn-txt">単価未入力</span>' : (fq ? yenOrBlank(fracAmt) : "")) + "</td>" +
+        '<td><select class="driver-select" data-bulk-id="' + b.id + '" data-bulk-field="driver_id">' + driverOptions(b.driver_id) + "</select>" + noteHtml + "</td>" +
+        "<td>" + textInput(b, "note", null, 90) + "</td>" +
+        '<td class="amt"><b>' + yenOrBlank((bulkAmt || 0) + (fracAmt || 0)) + "</b></td>" +
+        '<td><button type="button" class="del-link" data-delete-bulk="' + b.id + '" title="この便を削除">✕</button></td>' +
+      "</tr>";
+    }).join("");
+    var empty = list.length ? "" : '<tr><td colspan="14" class="bulk-empty">大口の便はまだありません。下の「＋ 大口の便を追加」から入力してください。</td></tr>';
+    return '<div class="bulk-help">大口は1便ずつ直接入力します（決まった価格・単位はありません）。端数が出た分は、同じ行の「端数」に小口の個数と単価を入れてください。請求書では「大口の行」と「端数の行」に分かれます。</div>' +
+      '<div class="table-wrap"><table class="grid-table bulk-table">' +
+        "<thead>" +
+          '<tr><th rowspan="2">着地</th><th rowspan="2">品名</th><th colspan="4" class="bk">大口</th><th rowspan="2">積んだ個数<br><small>（控え）</small></th>' +
+          '<th colspan="3" class="fr">端数（小口）</th><th rowspan="2">🚚 運転手</th><th rowspan="2">備考</th><th rowspan="2">合計</th><th rowspan="2"></th></tr>' +
+          '<tr><th class="bk">数量</th><th class="bk">単位</th><th class="bk">単価</th><th class="bk">金額</th><th class="fr">個数</th><th class="fr">単価</th><th class="fr">金額</th></tr>' +
+        "</thead><tbody>" + rowsHtml + empty + "</tbody>" +
+        (list.length ? '<tfoot><tr><td colspan="5">合計（' + list.length + '便）</td><td class="amt">' + yenOrBlank(sum.bulk) + "</td><td>" + (sum.boxes ? sum.boxes.toLocaleString("ja-JP") + "個" : "") +
+          '</td><td colspan="2"></td><td class="amt">' + yenOrBlank(sum.frac) + '</td><td colspan="2"></td><td class="amt"><b>' + yenOrBlank(sum.bulk + sum.frac) + "</b></td><td></td></tr></tfoot>" : "") +
+      "</table></div>" +
+      '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-bulk="' + sheet.id + '">＋ 大口の便を追加</button></div>' +
+      '<datalist id="bulk-dest-list">' + destinationsMaster.map(function (d) { return '<option value="' + esc(d.name) + '">'; }).join("") + "</datalist>" +
+      '<datalist id="bulk-item-list">' + boxTypesMaster.map(function (b) { return '<option value="' + esc(b.name) + '">'; }).join("") + '<option value="鮮魚"></datalist>' +
+      '<datalist id="bulk-unit-list"><option value="車"><option value="台"><option value="便"><option value="コンテナ"><option value="パレット"><option value="式"></datalist>';
+  }
+
+  // 印刷用の大口の表（中身のある便だけ）
+  function bulkPrintBlock(list) {
+    list = list.filter(function (b) { return bnum(b.bulk_price) != null || bnum(b.box_count) || bnum(b.frac_qty); });
+    if (!list.length) return "";
+    var total = 0;
+    var rowsHtml = list.map(function (b) {
+      var bq = bnum(b.bulk_qty) == null ? 1 : bnum(b.bulk_qty), bp = bnum(b.bulk_price), fq = bnum(b.frac_qty), fp = bnum(b.frac_price);
+      var amt = (bp == null ? 0 : bq * bp) + (fq && fp != null ? fq * fp : 0);
+      total += amt;
+      return "<tr><td>" + esc(b.destination || "") + "</td><td>" + esc(b.item_name || "") + "</td>" +
+        "<td>" + (bp == null ? "" : bq + " " + esc(b.bulk_unit || "") + " × " + yen(bp)) + "</td>" +
+        "<td>" + (bnum(b.box_count) == null ? "" : bnum(b.box_count)) + "</td>" +
+        "<td>" + (fq ? fq + "個 × " + (fp == null ? "?" : yen(fp)) : "") + "</td>" +
+        "<td>" + esc(driverNameById(b.driver_id) || "未定") + "</td>" +
+        "<td>" + esc(b.note || "") + "</td><td>" + yen(amt) + "</td></tr>";
+    }).join("");
+    return '<div class="p-block"><div class="p-group">大口</div><table><thead><tr><th>着地</th><th>品名</th><th>大口</th><th>積んだ個数</th><th>端数（小口）</th><th>運転手</th><th>備考</th><th>金額</th></tr></thead><tbody>' +
+      rowsHtml + '<tr class="p-total"><td>合計</td><td></td><td></td><td></td><td></td><td></td><td></td><td>' + yen(total) + "</td></tr></tbody></table></div>";
+  }
+
+  async function addBulk(sheetId) {
+    var list = bulkBySheet[sheetId] || [];
+    var maxOrder = list.reduce(function (m, b) { return Math.max(m, b.sort_order || 0); }, 0);
+    var { error } = await supabaseClient.from("memo_bulk_items").insert({
+      sheet_id: sheetId, sort_order: maxOrder + 1, bulk_qty: 1, bulk_unit: "車", created_by: profile.id
+    });
+    if (error) { alert("追加に失敗しました: " + error.message); return; }
+    await loadDate();
+    // 追加した行の「着地」にカーソルを置く
+    var rows = document.querySelectorAll('.bulk-table tbody input[data-bulk-field="destination"]');
+    if (rows.length) rows[rows.length - 1].focus();
+  }
+
+  async function onBulkChange(e) {
+    var el = e.target;
+    var id = el.getAttribute("data-bulk-id");
+    var field = el.getAttribute("data-bulk-field");
+    var value;
+    if (BULK_NUM_FIELDS.indexOf(field) !== -1) {
+      value = parseNum(el.value);
+      if (value === undefined) { alert("数字で入力してください。"); await loadDate(); return; }
+    } else if (field === "driver_id") {
+      value = el.value || null;
+      var st = driverStatus(value);
+      if (st && st.type === "away") {
+        var dname = (driversMaster.find(function (x) { return x.id === value; }) || {}).name || "この運転手";
+        if (!confirm(dname + " さんは " + st.text + "\n\nこの便の運転手にしてよろしいですか？")) { await loadDate(); return; }
+      }
+    } else {
+      value = el.value.trim() || null;
+    }
+    var patch = {};
+    patch[field] = value;
+    var { error } = await supabaseClient.from("memo_bulk_items").update(patch).eq("id", id);
+    if (error) { alert("保存に失敗しました: " + error.message); }
+    await loadDate();
+  }
+
   async function onAddSheet(customerId) {
     if (!customerId) return;
     var error = await createSheetWithColumns(customerId);
@@ -815,6 +963,7 @@
     if (e.target.hasAttribute("data-cell")) { await onCellChange(e); return; }
     if (e.target.hasAttribute("data-rate")) { await onRateChange(e); return; }
     if (e.target.hasAttribute("data-note")) { await onNoteChange(e); return; }
+    if (e.target.hasAttribute("data-bulk-field")) { await onBulkChange(e); return; }
     var sheetId = e.target.getAttribute("data-add-col-for");
     if (sheetId && e.target.value) {
       var destName = e.target.value;
@@ -1040,6 +1189,7 @@
         "<th>個数横合計</th><th>合計金額</th></tr></thead><tbody>" +
         driverRow + rows.join("") + totalRow + noteRow + "</tbody></table></div>";
     }).join("");
+    blocks = bulkPrintBlock(bulkBySheet[sheetId] || []) + blocks;   // 大口は先頭に（js/documents.js の memoDocument と同じ）
 
     if (!blocks) { alert("この表にはまだ数量が入力されていないため、印刷する内容がありません。"); return; }
 
@@ -1146,6 +1296,18 @@
       await loadDate();
       return;
     }
+    // 大口の便の追加・削除
+    var addBulkSheet = e.target.getAttribute("data-add-bulk");
+    if (addBulkSheet) { await addBulk(addBulkSheet); return; }
+    var delBulkId = e.target.getAttribute("data-delete-bulk");
+    if (delBulkId) {
+      if (!confirm("この大口の便を削除しますか？")) return;
+      var { error: dbe } = await supabaseClient.from("memo_bulk_items").delete().eq("id", delBulkId);
+      if (dbe) { alert("削除に失敗しました: " + dbe.message); return; }
+      await loadDate();
+      return;
+    }
+
     var delColSheetId = e.target.getAttribute("data-delete-col-sheet");
     var delColDest = e.target.getAttribute("data-delete-col-dest");
     var delColId = e.target.getAttribute("data-delete-col-id");

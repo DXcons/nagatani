@@ -28,6 +28,7 @@
   .g280 { background: #fef3c7; border-color: #fcd34d; }
   .g380 { background: #fce7f3; border-color: #f9a8d4; }
   .gother { background: #f1f5f9; border-color: #cbd5e1; }
+  .gbulk { background: #ffedd5; border-color: #fdba74; }
   .none { color: #cbd5e1; }
   .days { text-align: center; }
   .legend { color: #64748b; font-size: 17px; margin-top: 10px; }
@@ -79,7 +80,7 @@
   "use strict";
 
   var TABS = ["200円", "250円", "280円", "380円", "その他"];
-  var GROUP_CLASS = { "200円": "g200", "250円": "g250", "280円": "g280", "380円": "g380", "その他": "gother" };
+  var GROUP_CLASS = { "200円": "g200", "250円": "g250", "280円": "g280", "380円": "g380", "その他": "gother", "大口": "gbulk" };
   var drivers = [];
   var destGroup = {};
   var destRowsAll = [];
@@ -141,7 +142,7 @@
       .gte("memo_date", start).lte("memo_date", end);
     if (error) { document.getElementById("loading").textContent = "読み込みに失敗しました: " + error.message; return; }
     sheets = sheets || [];
-    var cols = [], items = [];
+    var cols = [], items = [], bulks = [];
     if (sheets.length) {
       var ids = sheets.map(function (s) { return s.id; });
       var [{ data: colRows, error: e1 }, { data: itemRows, error: e2 }] = await Promise.all([
@@ -151,6 +152,9 @@
       if (e1 || e2) { document.getElementById("loading").textContent = "読み込みに失敗しました: " + (e1 || e2).message; return; }
       cols = colRows || [];
       items = itemRows || [];
+      // 大口の便（表がまだないデータベースでは無視）
+      var br = await supabaseClient.from("memo_bulk_items").select("*").in("sheet_id", ids).not("driver_id", "is", null).limit(10000);
+      if (!br.error) bulks = br.data || [];
     }
 
     // 運行中（境港に戻っていない）の判定用に、期間の少し前から今日までの配車も読む
@@ -184,6 +188,19 @@
       if (!job) { job = { key: key, cust: cust, grp: grp, dests: [], qty: 0 }; list.push(job); }
       job.dests.push(c.destination);
       job.qty += qty[c.sheet_id + "|" + c.destination] || 0;
+    });
+    // 大口の便（1便ずつ、着地と「1車」などを表示）
+    bulks.forEach(function (b) {
+      var s = sheetById[b.sheet_id];
+      if (!s) return;
+      var cust = s.customers ? s.customers.name : "(荷主未設定)";
+      var byDate = (work[b.driver_id] = work[b.driver_id] || {});
+      var list = (byDate[s.memo_date] = byDate[s.memo_date] || []);
+      var key = cust + "|大口";
+      var job = list.find(function (j) { return j.key === key; });
+      if (!job) { job = { key: key, cust: cust, grp: "大口", dests: [], qty: 0 }; list.push(job); }
+      job.dests.push((b.destination || "着地未入力") + (b.bulk_qty != null && b.bulk_unit ? " " + Number(b.bulk_qty) + b.bulk_unit : ""));
+      job.qty += Number(b.box_count || 0) + Number(b.frac_qty || 0);
     });
 
     // 表示する運転手：有効な人全員 ＋ 期間中に仕事があった人（無効にした人も含む）

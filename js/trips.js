@@ -31,10 +31,18 @@ var TripStatus = (function () {
       .select("sheet_id, destination, driver_id").in("sheet_id", sheets.map(function (s) { return s.id; }))
       .not("driver_id", "is", null).limit(10000);
     if (e2) throw e2;
-    return (cols || []).map(function (c) {
+    var out = (cols || []).map(function (c) {
       var s = byId[c.sheet_id];
       return { driver_id: c.driver_id, date: s.memo_date, destination: c.destination, customer: s.customers ? s.customers.name : "" };
     });
+    // 大口の便（表がまだないデータベースでは無視）
+    var br = await supabaseClient.from("memo_bulk_items").select("sheet_id, destination, driver_id")
+      .in("sheet_id", sheets.map(function (s) { return s.id; })).not("driver_id", "is", null).limit(10000);
+    if (!br.error) (br.data || []).forEach(function (b) {
+      var s = byId[b.sheet_id];
+      if (s && b.destination) out.push({ driver_id: b.driver_id, date: s.memo_date, destination: b.destination, customer: s.customers ? s.customers.name : "" });
+    });
+    return out;
   }
 
   // assignments と配送先マスタから、運転手ごとの運行（1日1運行）を作る

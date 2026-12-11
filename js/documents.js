@@ -262,6 +262,27 @@ var DocArchive = (function () {
 
   // d = { sheet, customerName, columns, items, rates, blocks, destinations, boxTypes, drivers }
   // 数量がひとつも入っていなければ null
+  // 配車メモの控えの「大口」の表（haisya.html の bulkPrintBlock と同じ内容）
+  function memoBulkBlock(list, driverName) {
+    function n(v) { return v === null || v === undefined || v === "" ? null : Number(v); }
+    list = list.filter(function (b) { return n(b.bulk_price) != null || n(b.box_count) || n(b.frac_qty); });
+    if (!list.length) return "";
+    var total = 0;
+    var rowsHtml = list.map(function (b) {
+      var bq = n(b.bulk_qty) == null ? 1 : n(b.bulk_qty), bp = n(b.bulk_price), fq = n(b.frac_qty), fp = n(b.frac_price);
+      var amt = (bp == null ? 0 : bq * bp) + (fq && fp != null ? fq * fp : 0);
+      total += amt;
+      return "<tr><td>" + esc(b.destination || "") + "</td><td>" + esc(b.item_name || "") + "</td>" +
+        "<td>" + (bp == null ? "" : bq + " " + esc(b.bulk_unit || "") + " × ¥" + num(bp)) + "</td>" +
+        "<td>" + (n(b.box_count) == null ? "" : n(b.box_count)) + "</td>" +
+        "<td>" + (fq ? fq + "個 × " + (fp == null ? "?" : "¥" + num(fp)) : "") + "</td>" +
+        "<td>" + esc(driverName[b.driver_id] || "未定") + "</td>" +
+        "<td>" + esc(b.note || "") + "</td><td>¥" + num(amt) + "</td></tr>";
+    }).join("");
+    return '<div class="p-block"><div class="p-group">大口</div><table><thead><tr><th>着地</th><th>品名</th><th>大口</th><th>積んだ個数</th><th>端数（小口）</th><th>運転手</th><th>備考</th><th>金額</th></tr></thead><tbody>' +
+      rowsHtml + '<tr class="p-total"><td>合計</td><td></td><td></td><td></td><td></td><td></td><td></td><td>¥' + num(total) + "</td></tr></tbody></table></div>";
+  }
+
   function memoDocument(d) {
     var destGroup = {};
     (d.destinations || []).forEach(function (x) { destGroup[x.name] = x.rate_group; });
@@ -328,6 +349,7 @@ var DocArchive = (function () {
         driverRow + rows.join("") + totalRow + noteRow + "</tbody></table></div>";
     }).join("");
 
+    blocks = memoBulkBlock(d.bulk || [], driverName) + blocks;   // 大口は先頭に（haisya.html の印刷と同じ）
     if (!blocks) return null;
     var title = "配車メモ_" + d.customerName + "_" + d.sheet.memo_date;
     return "<!DOCTYPE html>\n<html lang=\"ja\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">" +
@@ -426,7 +448,9 @@ var DocArchive = (function () {
         fetchAll(function () { return supabaseClient.from("memo_sheet_columns").select("*").in("sheet_id", ids).order("id"); }),
         fetchAll(function () { return supabaseClient.from("dispatch_memo_items").select("*").in("memo_sheet_id", ids).order("id"); }),
         fetchAll(function () { return supabaseClient.from("memo_sheet_rates").select("*").in("sheet_id", ids).order("id"); }),
-        fetchAll(function () { return supabaseClient.from("memo_sheet_blocks").select("*").in("sheet_id", ids).order("id"); })
+        fetchAll(function () { return supabaseClient.from("memo_sheet_blocks").select("*").in("sheet_id", ids).order("id"); }),
+        // 大口（表がまだないデータベースでは空）
+        fetchAll(function () { return supabaseClient.from("memo_bulk_items").select("*").in("sheet_id", ids).order("sort_order").order("id"); }).catch(function () { return []; })
       ]);
       for (var s of group) {
         done++;
@@ -438,6 +462,7 @@ var DocArchive = (function () {
           items: data[1].filter(function (x) { return x.memo_sheet_id === s.id; }),
           rates: data[2].filter(function (x) { return x.sheet_id === s.id; }),
           blocks: data[3].filter(function (x) { return x.sheet_id === s.id; }),
+          bulk: data[4].filter(function (x) { return x.sheet_id === s.id; }),
           destinations: destinations, boxTypes: boxTypes, drivers: drivers
         });
         if (!html) continue;   // 数量が入っていない表は記録しない
