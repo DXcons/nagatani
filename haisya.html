@@ -62,7 +62,7 @@
   }
   .customer-tab.active { background: var(--c); color: #fff; padding-top: 14px; }
   .sheet-card { border-top-left-radius: 0; border-top-right-radius: 0; border-top: none; }
-  /* 「＋ 表を追加」タブ（白）と、押すと出る荷主の一覧。タブが増えたら2段目に折り返す */
+  /* 「＋ 荷主追加」タブ（白）と、押すと出る荷主の一覧。タブが増えたら2段目に折り返す */
   .add-tab-wrap { position: relative; }
   .customer-tab.add-tab { background: #fff; color: #2563eb; border: 2px dashed #93c5fd; border-bottom: none; }
   .customer-tab.add-tab:hover, .customer-tab.add-tab.open { background: #eff6ff; border-style: solid; border-color: #2563eb; }
@@ -159,7 +159,7 @@
     </div>
   </div>
 
-  <!-- 表の追加は、荷主タブの右端の「＋ 表を追加」タブから（2026-12-11） -->
+  <!-- 表の追加は、荷主タブの右端の「＋ 荷主追加」タブから（2026-12-11） -->
   <div id="loading" class="loading-state">読み込み中...</div>
   <div id="sheets-container" style="display:none;"></div>
   <div id="empty-state" class="empty-state" style="display:none;"></div>
@@ -191,7 +191,7 @@
   var channel = null;
   var driversMaster = [];
   var tripStatus = null;        // 運行中・遠方帰りの判定（js/trips.js）
-  var addMenuOpen = false;      // 「＋ 表を追加」の荷主一覧を開いているか
+  var addMenuOpen = false;      // 「＋ 荷主追加」の荷主一覧を開いているか
   var changingSheetId = null;   // 「✎ 荷主を変更」中の表
   var activeSheetId = null;     // 今表示している荷主の表
   var lastCreatedSheetId = null;
@@ -256,7 +256,7 @@
     driversMaster = driverRows || [];
 
     document.getElementById("date-input").addEventListener("change", function () { loadDate(true); });
-    // 「＋ 表を追加」の一覧は、外側をクリックしたら閉じる
+    // 「＋ 荷主追加」の一覧は、外側をクリックしたら閉じる
     document.addEventListener("click", function (e) {
       if (addMenuOpen && !e.target.closest(".add-tab-wrap")) { addMenuOpen = false; render(); }
     });
@@ -400,11 +400,11 @@
     render();
 
     document.getElementById("loading").style.display = "none";
-    // 表が1つもない日も、「＋ 表を追加」タブを出すために表示する
+    // 表が1つもない日も、「＋ 荷主追加」タブを出すために表示する
     document.getElementById("sheets-container").style.display = "block";
   }
 
-  // まだ表のない荷主（「＋ 表を追加」の一覧に出す）
+  // まだ表のない荷主（「＋ 荷主追加」の一覧に出す）
   function availableCustomers() {
     var usedCustomerIds = {};
     sheets.forEach(function (s) { usedCustomerIds[s.customer_id] = true; });
@@ -456,7 +456,7 @@
         '" style="--c:' + col[0] + ';--c-light:' + col[1] + ';" data-sheet-tab="' + s.id + '"' +
         (isCompleted(s) ? ' title="記入完了"' : "") + ">" + esc(name) + (isCompleted(s) ? " ✓" : "") + "</button>";
     }).join("") + addSheetTab() + "</div>" +
-      (sheets.length ? "" : '<div class="no-sheet-msg">この日の表はまだありません。右上の「＋ 表を追加」タブを押して、荷主を選んでください。</div>');
+      (sheets.length ? "" : '<div class="no-sheet-msg">この日の荷主はまだありません。「＋ 荷主追加」タブを押して、荷主を選んでください。</div>');
   }
 
   // 表の左上：荷主名と「✎ 荷主を変更」。変更中は、まだ表のない荷主の選択欄を出す
@@ -477,19 +477,19 @@
       "</div>";
   }
 
-  // 荷主タブの右端の「＋ 表を追加」タブ。押すと、まだ表のない荷主の一覧が出る
+  // 荷主タブの右端の「＋ 荷主追加」タブ。押すと、まだ表のない荷主の一覧が出る
   function addSheetTab() {
     var menu = "";
     if (addMenuOpen) {
       var avail = availableCustomers();
-      menu = '<div class="add-menu"><div class="add-menu-title">どの荷主の表を追加しますか？</div>' +
+      menu = '<div class="add-menu"><div class="add-menu-title">どの荷主を追加しますか？</div>' +
         (avail.length
           ? avail.map(function (c) { return '<button type="button" data-add-customer="' + c.id + '">' + esc(c.name) + "</button>"; }).join("")
           : '<div class="add-menu-empty">追加できる荷主がありません（この日は全員分の表があります）</div>') +
         '<a class="add-menu-link" href="customers.html">＋ 新しい荷主を登録する</a></div>';
     }
     return '<div class="add-tab-wrap"><button type="button" class="customer-tab add-tab' + (addMenuOpen ? " open" : "") +
-      '" data-add-tab="1" title="新しい荷主の表を追加します">＋ 表を追加</button>' + menu + "</div>";
+      '" data-add-tab="1" title="この日の配車メモに荷主を追加します">＋ 荷主追加</button>' + menu + "</div>";
   }
 
   var STATUS_MARK = { away: "🔴", back: "🟠", prev: "🔵" };
