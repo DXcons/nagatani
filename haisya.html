@@ -283,6 +283,7 @@
     document.getElementById("sheets-container").addEventListener("click", onContainerClick);
 
     subscribeRealtime();
+    await loadPastSubcontractors();
     await loadDate(true);
   }
 
@@ -852,25 +853,27 @@
         '<td class="fr">' + numInput(b, "frac_price", "単価") + "</td>" +
         '<td class="fr amt">' + (fracAmt == null ? '<span class="warn-txt">単価未入力</span>' : (fq ? yenOrBlank(fracAmt) : "")) + "</td>" +
         '<td><select class="driver-select" data-bulk-id="' + b.id + '" data-bulk-field="driver_id">' + driverOptions(b.driver_id) + "</select>" + noteHtml + "</td>" +
+        "<td>" + subcontractorInput(b) + "</td>" +
         "<td>" + textInput(b, "note", null, 90) + "</td>" +
         '<td class="amt"><b>' + yenOrBlank((bulkAmt || 0) + (fracAmt || 0)) + "</b></td>" +
         '<td><button type="button" class="del-link" data-delete-bulk="' + b.id + '" title="この便を削除">✕</button></td>' +
       "</tr>";
     }).join("");
-    var empty = list.length ? "" : '<tr><td colspan="14" class="bulk-empty">大口の便はまだありません。下の「＋ 大口の便を追加」から入力してください。</td></tr>';
+    var empty = list.length ? "" : '<tr><td colspan="15" class="bulk-empty">大口の便はまだありません。下の「＋ 大口の便を追加」から入力してください。</td></tr>';
     return '<div class="bulk-help">大口は1便ずつ直接入力します（決まった価格・単位はありません）。端数が出た分は、同じ行の「端数」に小口の個数と単価を入れてください。請求書では「大口の行」と「端数の行」に分かれます。</div>' +
       '<div class="table-wrap"><table class="grid-table bulk-table">' +
         "<thead>" +
           '<tr><th rowspan="2">着地</th><th rowspan="2">品名</th><th colspan="4" class="bk">大口</th><th rowspan="2">積んだ個数<br><small>（控え）</small></th>' +
-          '<th colspan="3" class="fr">端数（小口）</th><th rowspan="2">🚚 運転手</th><th rowspan="2">備考</th><th rowspan="2">合計</th><th rowspan="2"></th></tr>' +
+          '<th colspan="3" class="fr">端数（小口）</th><th rowspan="2">🚚 運転手</th><th rowspan="2">孫請け<br><small>（会社名）</small></th><th rowspan="2">備考</th><th rowspan="2">合計</th><th rowspan="2"></th></tr>' +
           '<tr><th class="bk">数量</th><th class="bk">単位</th><th class="bk">単価</th><th class="bk">金額</th><th class="fr">個数</th><th class="fr">単価</th><th class="fr">金額</th></tr>' +
         "</thead><tbody>" + rowsHtml + empty + "</tbody>" +
         (list.length ? '<tfoot><tr><td colspan="5">合計（' + list.length + '便）</td><td class="amt">' + yenOrBlank(sum.bulk) + "</td><td>" + (sum.boxes ? sum.boxes.toLocaleString("ja-JP") + "個" : "") +
-          '</td><td colspan="2"></td><td class="amt">' + yenOrBlank(sum.frac) + '</td><td colspan="2"></td><td class="amt"><b>' + yenOrBlank(sum.bulk + sum.frac) + "</b></td><td></td></tr></tfoot>" : "") +
+          '</td><td colspan="2"></td><td class="amt">' + yenOrBlank(sum.frac) + '</td><td colspan="3"></td><td class="amt"><b>' + yenOrBlank(sum.bulk + sum.frac) + "</b></td><td></td></tr></tfoot>" : "") +
       "</table></div>" +
       '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-bulk="' + sheet.id + '">＋ 大口の便を追加</button></div>' +
       '<datalist id="bulk-dest-list">' + destinationsMaster.map(function (d) { return '<option value="' + esc(d.name) + '">'; }).join("") + "</datalist>" +
       '<datalist id="bulk-item-list">' + boxTypesMaster.map(function (b) { return '<option value="' + esc(b.name) + '">'; }).join("") + '<option value="鮮魚"></datalist>' +
+      '<datalist id="bulk-sub-list">' + knownSubcontractors().map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + "</datalist>" +
       '<datalist id="bulk-unit-list"><option value="車"><option value="台"><option value="便"><option value="コンテナ"><option value="パレット"><option value="式"></datalist>';
   }
 
@@ -887,11 +890,34 @@
         "<td>" + (bp == null ? "" : bq + " " + esc(b.bulk_unit || "") + " × " + yen(bp)) + "</td>" +
         "<td>" + (bnum(b.box_count) == null ? "" : bnum(b.box_count)) + "</td>" +
         "<td>" + (fq ? fq + "個 × " + (fp == null ? "?" : yen(fp)) : "") + "</td>" +
-        "<td>" + esc(driverNameById(b.driver_id) || "未定") + "</td>" +
+        "<td>" + esc(driverNameById(b.driver_id) || "未定") + (b.subcontractor ? "<br>→ 孫請け：" + esc(b.subcontractor) : "") + "</td>" +
         "<td>" + esc(b.note || "") + "</td><td>" + yen(amt) + "</td></tr>";
     }).join("");
     return '<div class="p-block"><div class="p-group">大口</div><table><thead><tr><th>着地</th><th>品名</th><th>大口</th><th>積んだ個数</th><th>端数（小口）</th><th>運転手</th><th>備考</th><th>金額</th></tr></thead><tbody>' +
       rowsHtml + '<tr class="p-total"><td>合計</td><td></td><td></td><td></td><td></td><td></td><td></td><td>' + yen(total) + "</td></tr></tbody></table></div>";
+  }
+
+  // 孫請け（会社名）の欄：運転手が下請けのときだけ入力できる（下請けが自分で運ぶなら空欄）
+  var pastSubcontractors = [];   // これまでに入力した孫請けの会社名（候補に出す）
+  function subcontractorInput(b) {
+    var drv = driversMaster.find(function (d) { return d.id === b.driver_id; });
+    var isSub = drv && drv.kind === "下請け";
+    var hasCol = "subcontractor" in b;
+    return '<input type="text" autocomplete="off" list="bulk-sub-list" data-bulk-id="' + b.id + '" data-bulk-field="subcontractor" value="' + esc(b.subcontractor || "") + '"' +
+      ' style="width:110px;"' + (isSub && hasCol ? ' placeholder="自社運送なら空欄"' : " disabled") +
+      ' title="' + (!hasCol ? "データベースの設定がまだです" : isSub ? "下請けがさらに仕事を流した会社（孫請け）。下請けが自分で運ぶなら空欄" : "運転手に下請けを選ぶと入力できます") + '">';
+  }
+  function knownSubcontractors() {
+    var names = pastSubcontractors.slice();
+    Object.keys(bulkBySheet).forEach(function (k) {
+      bulkBySheet[k].forEach(function (b) { if (b.subcontractor && names.indexOf(b.subcontractor) === -1) names.push(b.subcontractor); });
+    });
+    return names.sort(function (a, b) { return a.localeCompare(b, "ja"); });
+  }
+  async function loadPastSubcontractors() {
+    var r = await supabaseClient.from("memo_bulk_items").select("subcontractor").not("subcontractor", "is", null).limit(5000);
+    if (r.error) return;
+    (r.data || []).forEach(function (x) { if (x.subcontractor && pastSubcontractors.indexOf(x.subcontractor) === -1) pastSubcontractors.push(x.subcontractor); });
   }
 
   async function addBulk(sheetId) {

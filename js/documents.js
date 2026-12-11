@@ -276,7 +276,7 @@ var DocArchive = (function () {
         "<td>" + (bp == null ? "" : bq + " " + esc(b.bulk_unit || "") + " × ¥" + num(bp)) + "</td>" +
         "<td>" + (n(b.box_count) == null ? "" : n(b.box_count)) + "</td>" +
         "<td>" + (fq ? fq + "個 × " + (fp == null ? "?" : "¥" + num(fp)) : "") + "</td>" +
-        "<td>" + esc(driverName[b.driver_id] || "未定") + "</td>" +
+        "<td>" + esc(driverName[b.driver_id] || "未定") + (b.subcontractor ? "<br>→ 孫請け：" + esc(b.subcontractor) : "") + "</td>" +
         "<td>" + esc(b.note || "") + "</td><td>¥" + num(amt) + "</td></tr>";
     }).join("");
     return '<div class="p-block"><div class="p-group">大口</div><table><thead><tr><th>着地</th><th>品名</th><th>大口</th><th>積んだ個数</th><th>端数（小口）</th><th>運転手</th><th>備考</th><th>金額</th></tr></thead><tbody>' +

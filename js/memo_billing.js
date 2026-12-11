@@ -128,7 +128,7 @@ var MemoBilling = (function () {
         lines.push(Object.assign(base(sheet), {
           destination: dest, item_name: item, quantity: q, unit: b.bulk_unit || "車", unit_price: p,
           amount: p == null ? 0 : q * p, note: memoNote || null, driver_name: drv.name, vehicle_no: drv.vehicle,
-          boxes: num(b.box_count) || 0, bulk: true, memo_destination: b.destination, memo_item_name: b.item_name
+          boxes: num(b.box_count) || 0, bulk: true, subcontractor: b.subcontractor || "", memo_destination: b.destination, memo_item_name: b.item_name
         }));
       }
       if (num(b.frac_qty)) {
@@ -136,7 +136,7 @@ var MemoBilling = (function () {
         lines.push(Object.assign(base(sheet), {
           destination: dest, item_name: item, quantity: fq, unit: "個", unit_price: fp,
           amount: fp == null ? 0 : fq * fp, note: "大口の端数", driver_name: drv.name, vehicle_no: drv.vehicle,
-          boxes: fq, bulk: true, memo_destination: b.destination, memo_item_name: b.item_name
+          boxes: fq, bulk: true, subcontractor: b.subcontractor || "", memo_destination: b.destination, memo_item_name: b.item_name
         }));
       }
     });
