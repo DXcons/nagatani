@@ -382,7 +382,7 @@ var DocArchive = (function () {
     ".page-no { position: absolute; right: 14mm; top: 12mm; font-size: 9pt; }",
     "table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5pt; border: 2px solid #000; }",
     "th, td { border: 1px solid #000; height: 8.6mm; padding: 0 2mm; white-space: nowrap; overflow: hidden; }",
-    "th { font-weight: 700; text-align: center; font-size: 11pt; }",
+    "th { font-weight: 700; text-align: center; font-size: 11pt; padding: 0 1mm; }",
     "td.c { text-align: center; }",
     "td.r { text-align: right; font-variant-numeric: tabular-nums; }",
     "th.sep, td.sep { border-left: 2px solid #000; }",
@@ -415,6 +415,18 @@ var DocArchive = (function () {
     return l.note || "";
   }
 
+  // 欄に収まらない長い文字は、見切れないように文字を小さくする（mm：欄の幅）
+  function fitText(text, mm) {
+    text = String(text == null ? "" : text);
+    if (!text) return "";
+    var w = 0;   // 文字の幅（全角1・半角0.55）を数える
+    for (var i = 0; i < text.length; i++) w += text.charCodeAt(i) > 0xff ? 1 : 0.55;
+    var room = (mm - 4) / 3.7;   // 10.5pt の全角1文字 ≒ 3.7mm
+    if (w <= room) return esc(text);
+    var pt = Math.max(6, Math.floor(10.5 * room / w * 10) / 10);
+    return '<span style="font-size:' + pt + 'pt;letter-spacing:-.02em;">' + esc(text) + "</span>";
+  }
+
   // keys：出す運転手のキー（省略で全員）
   function renderDailyPages(date, lines, keys) {
     lines = lines || [];
@@ -439,16 +451,16 @@ var DocArchive = (function () {
           var showOrigin = showCust || l.origin !== prevOrigin;
           prevCust = l.customer_name; prevOrigin = l.origin;
           return "<tr>" +
-            '<td class="c">' + (showCust ? esc(l.customer_name) : "") + "</td>" +
-            '<td class="c">' + (showOrigin ? esc(l.origin) : "") + "</td>" +
-            '<td class="c">' + esc(l.destination) + "</td>" +
-            '<td class="c">' + esc(l.item_name) + "</td>" +
+            '<td class="c">' + (showCust ? fitText(l.customer_name, 26) : "") + "</td>" +
+            '<td class="c">' + (showOrigin ? fitText(l.origin, 17) : "") + "</td>" +
+            '<td class="c">' + fitText(l.destination, 40) + "</td>" +
+            '<td class="c">' + fitText(l.item_name, 30) + "</td>" +
             '<td class="r">' + numOrBlank(l.quantity) + "</td>" +
             '<td class="r">' + numOrBlank(l.unit_price) + "</td>" +
             '<td class="r">' + numOrBlank(l.amount) + "</td>" +
             '<td class="r sep"></td><td class="r">0</td>' +
             '<td class="r sep">' + numOrBlank(l.amount) + "</td>" +
-            '<td class="sep">' + esc(dailyNote(l)) + "</td>" +
+            '<td class="sep">' + fitText(dailyNote(l), 46) + "</td>" +
           "</tr>";
         }).join("");
         for (var k = pl.length; k < DAILY_ROWS; k++) {
@@ -462,8 +474,8 @@ var DocArchive = (function () {
             '<div class="head"><div class="who"><span class="k">（車番・運転手）</span><span class="v">' + esc(label) + "</span></div>" +
               '<div class="date">' + esc(warekiFull(date)) + "</div></div>" +
             "<table><colgroup>" +
-              '<col style="width:28mm"><col style="width:26mm"><col style="width:28mm"><col style="width:24mm"><col style="width:18mm">' +
-              '<col style="width:20mm"><col style="width:22mm"><col style="width:18mm"><col style="width:20mm"><col style="width:22mm"><col>' +
+              '<col style="width:26mm"><col style="width:17mm"><col style="width:40mm"><col style="width:30mm"><col style="width:15mm">' +
+              '<col style="width:19mm"><col style="width:21mm"><col style="width:19mm"><col style="width:15mm"><col style="width:21mm"><col>' +
             "</colgroup>" +
             "<thead><tr><th>荷主</th><th>発地</th><th>着地</th><th>品名</th><th>数量</th><th>請求単価</th><th>金額</th>" +
               '<th class="sep">支払単価</th><th>金額</th><th class="sep">合計</th><th class="sep">備考</th></tr></thead>' +

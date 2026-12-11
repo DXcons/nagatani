@@ -93,6 +93,7 @@
   .bulk-table input.num { width: 64px; }
   .bulk-table input.num[data-bulk-field="bulk_price"] { width: 92px; }
   .bulk-table th, .bulk-table td { padding: 5px 4px; }
+  .locked-hint { margin: 10px 0; padding: 8px 12px; background: #f8fafc; border: 1px dashed #94a3b8; border-radius: 8px; color: #475569; font-size: 16px; }
   /* 記入完了 */
   .complete-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
   .btn-complete { background: #16a34a; color: #fff; border-color: #15803d; font-weight: 700; }
@@ -686,7 +687,8 @@
           '<td><button class="del-link" data-delete-blank-sheet="' + sheet.id + '" data-delete-blank-tab="' + activeTab + '" data-delete-blank-slot="' + slotId + '">✕</button></td>' +
           '<td class="amount-cell">0</td><td class="amount-cell">¥0</td></tr>';
       }).join("");
-      var addRowBar = '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-blank-sheet="' + sheet.id + '" data-add-blank-tab="' + activeTab + '">＋ 空欄行を追加</button></div>';
+      var addRowBar = isCompleted(sheet) ? lockedHint() :
+        '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-blank-sheet="' + sheet.id + '" data-add-blank-tab="' + activeTab + '">＋ 空欄行を追加</button></div>';
 
       var block = findBlock(sheet.id, activeTab);
       var noteValue = block ? (block.note || "") : "";
@@ -870,7 +872,7 @@
         (list.length ? '<tfoot><tr><td colspan="5">合計（' + list.length + '便）</td><td class="amt">' + yenOrBlank(sum.bulk) + "</td><td>" + (sum.boxes ? sum.boxes.toLocaleString("ja-JP") + "個" : "") +
           '</td><td colspan="2"></td><td class="amt">' + yenOrBlank(sum.frac) + '</td><td colspan="3"></td><td class="amt"><b>' + yenOrBlank(sum.bulk + sum.frac) + "</b></td><td></td></tr></tfoot>" : "") +
       "</table></div>" +
-      '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-bulk="' + sheet.id + '">＋ 大口の便を追加</button></div>' +
+      (isCompleted(sheet) ? lockedHint() : '<div style="margin:8px 0;"><button type="button" class="btn btn-small" data-add-bulk="' + sheet.id + '">＋ 大口の便を追加</button></div>') +
       '<datalist id="bulk-dest-list">' + destinationsMaster.map(function (d) { return '<option value="' + esc(d.name) + '">'; }).join("") + "</datalist>" +
       '<datalist id="bulk-item-list">' + boxTypesMaster.map(function (b) { return '<option value="' + esc(b.name) + '">'; }).join("") + '<option value="鮮魚"></datalist>' +
       '<datalist id="bulk-sub-list">' + knownSubcontractors().map(function (n) { return '<option value="' + esc(n) + '">'; }).join("") + "</datalist>" +
@@ -918,6 +920,11 @@
     var r = await supabaseClient.from("memo_bulk_items").select("subcontractor").not("subcontractor", "is", null).limit(5000);
     if (r.error) return;
     (r.data || []).forEach(function (x) { if (x.subcontractor && pastSubcontractors.indexOf(x.subcontractor) === -1) pastSubcontractors.push(x.subcontractor); });
+  }
+
+  // 記入完了の表では、追加ボタンの代わりに案内を出す
+  function lockedHint() {
+    return '<div class="locked-hint">🔒 記入完了のため変更できません。追加・修正するときは、上の「✎ 修正する（完了を取り消す）」を押してください。</div>';
   }
 
   async function addBulk(sheetId) {
