@@ -53,7 +53,12 @@
   async function init() {
     var profile = await requireProfileIn(["haisya", "office"]);
     if (!profile) return;
-    if (profile.role === "office") document.getElementById("back-link").href = "office.html";
+    // 事務画面から来たとき（事務の人・管理者）は事務画面に戻る
+    if (profile.role === "office" || /office.html/.test(document.referrer)) {
+      var back = document.getElementById("back-link");
+      back.href = "office.html";
+      back.textContent = "← 事務画面に戻る";
+    }
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("add-btn").addEventListener("click", addItem);
     document.getElementById("list-body").addEventListener("click", onDelete);

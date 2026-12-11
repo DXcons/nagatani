@@ -13,16 +13,22 @@
 
 <header class="topbar">
   <h1>🏢 事務局ダッシュボード</h1>
+  <!-- 上部は画面（配車・事務）の切り替えとログアウトだけ。各機能は左のメニューへ（2026-12-11） -->
   <nav>
-    <a class="btn btn-light" href="invoices.html">🧾 請求書作成</a>
-    <a class="btn btn-light" href="docs.html">🗂 書類の保管・バックアップ</a>
-    <a class="btn btn-light" href="drivers.html">運転手<span class="btn-sub">を追加/削除する</span></a>
-    <a class="btn btn-light" href="rates.html">単価マスタ管理</a>
     <button class="btn btn-small" id="logout-btn">ログアウト</button>
   </nav>
 </header>
 
-<div class="container">
+<aside class="side-nav">
+  <div class="side-nav-title">メニュー</div>
+  <a href="invoices.html" class="strong" title="請求書を作る・発行する">🧾 請求書作成</a>
+  <a href="docs.html" title="配車メモ・請求書の控えとバックアップ">🗂 書類保管</a>
+  <a href="customers.html" title="荷主を追加・削除する">🏷 荷主一覧</a>
+  <a href="drivers.html" title="運転手を追加・削除する">👤 運転手一覧</a>
+  <a href="rates.html" title="荷主×着地×品名の単価">💴 単価マスタ</a>
+</aside>
+
+<div class="container with-side">
   <div class="page-header">
     <div>
       <div class="who" id="office-name-display">-</div>
@@ -125,7 +131,7 @@
     (destRows || []).forEach(function (d) { if (d.invoice_name) destInvoiceName[d.name] = d.invoice_name; });
     (boxRows || []).forEach(function (b) { if (b.invoice_name) itemInvoiceName[b.name] = b.invoice_name; });
 
-    document.getElementById("date-input").addEventListener("change", loadData);
+    document.getElementById("date-input").addEventListener("change", function () { loadData(true); });
     document.getElementById("refresh-btn").addEventListener("click", loadData);
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("rows-body").addEventListener("click", onConfirmClick);
@@ -140,7 +146,7 @@
     });
 
     subscribeRealtime();
-    await loadData();
+    await loadData(true);
 
     // 配車メモ・請求書の自動記録（裏で実行。失敗しても画面には影響させない）
     DocArchive.autoSync().then(function (r) {
@@ -164,9 +170,12 @@
       .subscribe();
   }
 
-  async function loadData() {
-    document.getElementById("loading").style.display = "block";
-    document.getElementById("content").style.display = "none";
+  // full = true：最初の表示・日付を変えたとき。それ以外（更新ボタン・他の人の更新）は表を出したまま差し替える（点滅防止）
+  async function loadData(full) {
+    if (full === true) {
+      document.getElementById("loading").style.display = "block";
+      document.getElementById("content").style.display = "none";
+    }
 
     var dateKey = document.getElementById("date-input").value;
     document.getElementById("office-date-display").textContent = todayLabel(dateKey);
