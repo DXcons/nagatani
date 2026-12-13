@@ -40,6 +40,8 @@
       <input id="new-name" placeholder="新しい配送先名（例: 神港魚類）" style="min-width:220px;">
       <input id="new-invoice-name" placeholder="請求書用の名前（例: 神港）" style="width:170px;">
       <input id="new-group" list="group-list" placeholder="運賃グループ（例: 200円）" style="width:150px;">
+      <input id="new-area" list="area-list" placeholder="地域（例: 関東）" style="width:150px;">
+      <datalist id="area-list"></datalist>
       <select id="new-trip"></select>
       <datalist id="group-list"></datalist>
       <button class="btn btn-primary btn-small" id="add-btn">＋ 追加</button>
@@ -66,6 +68,7 @@
     document.getElementById("list").addEventListener("click", onDelete);
     document.getElementById("list").addEventListener("change", onInvoiceNameChange);
     document.getElementById("list").addEventListener("change", onTripChange);
+    document.getElementById("list").addEventListener("change", onAreaChange);
     document.getElementById("new-trip").innerHTML = tripOptions(1);
     await load();
   }
@@ -103,13 +106,14 @@
         return '<div class="chip">' + esc(d.name) +
           ' → <input data-invoice-for="' + d.id + '" value="' + esc(d.invoice_name) + '" placeholder="（同じ）"' +
           ' style="width:96px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size: 20px;">' +
-          ' ' + tripSelect(d) +
+          ' ' + areaInput(d) + ' ' + tripSelect(d) +
           ' <button data-delete="' + d.id + '">✕</button></div>';
       }).join("");
       return '<div class="group-heading">' + esc(g) + 'グループ（' + groups[g].length + '件）</div>' +
         '<div class="chip-list">' + chips + "</div>";
     }).join("");
 
+    renderAreaList();
     var groupListEl = document.getElementById("group-list");
     groupListEl.innerHTML = groupNames.filter(function (g) { return g !== "未分類"; })
       .map(function (g) { return '<option value="' + esc(g) + '">'; }).join("");
@@ -126,12 +130,15 @@
     var row = { name: name, rate_group: group || null, invoice_name: inv || null };
     var trip = Number(document.getElementById("new-trip").value) || 1;
     if (items.length === 0 || "trip_days" in items[0]) row.trip_days = trip;
+    var area = document.getElementById("new-area").value.trim();
+    if (area && (items.length === 0 || "area" in items[0])) row.area = area;
     var { error } = await supabaseClient.from("destinations").insert(row);
     if (error) { alert("追加に失敗しました: " + error.message); return; }
     nameInput.value = "";
     groupInput.value = "";
     invInput.value = "";
     document.getElementById("new-trip").value = "1";
+    document.getElementById("new-area").value = "";
     await load();
   }
 
@@ -141,6 +148,29 @@
     var v = e.target.value.trim();
     var { error } = await supabaseClient.from("destinations").update({ invoice_name: v || null }).eq("id", id);
     if (error) { alert("保存に失敗しました: " + error.message); }
+  }
+
+  // 地域（配車画面で送り先を選ぶときの、1段目のタブ）
+  function areaInput(d) {
+    if (!("area" in d)) return "";   // データベースの更新（SQL）前は出さない
+    return '<input data-area-for="' + d.id + '" list="area-list" value="' + esc(d.area || "") + '" placeholder="地域" title="配車画面で送り先を選ぶときの地域のタブ"' +
+      ' style="width:110px;padding:3px 6px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:17px;">';
+  }
+  async function onAreaChange(e) {
+    var id = e.target.getAttribute("data-area-for");
+    if (!id) return;
+    var v = e.target.value.trim();
+    var { error } = await supabaseClient.from("destinations").update({ area: v || null }).eq("id", id);
+    if (error) { alert("保存に失敗しました: " + error.message); return; }
+    var it = items.find(function (x) { return x.id === id; });
+    if (it) it.area = v || null;
+    renderAreaList();
+  }
+  function renderAreaList() {
+    var areas = [];
+    items.forEach(function (d) { if (d.area && areas.indexOf(d.area) === -1) areas.push(d.area); });
+    document.getElementById("area-list").innerHTML = areas.sort(function (a, b) { return a.localeCompare(b, "ja"); })
+      .map(function (a) { return '<option value="' + esc(a) + '">'; }).join("");
   }
 
   // 境港を出てから戻るまでの日数（trip_days）

@@ -94,6 +94,19 @@
   .bulk-table input.num[data-bulk-field="bulk_price"] { width: 92px; }
   .bulk-table th, .bulk-table td { padding: 5px 4px; }
   .locked-hint { margin: 10px 0; padding: 8px 12px; background: #f8fafc; border: 1px dashed #94a3b8; border-radius: 8px; color: #475569; font-size: 16px; }
+  /* 送り先の空欄と選択欄 */
+  .add-dest-btn { border: 2px dashed #93c5fd; background: #fff; color: #2563eb; border-radius: 8px; padding: 5px 12px; font-size: 15px; font-weight: 700; cursor: pointer; font-family: inherit; white-space: nowrap; }
+  .add-dest-btn:hover, .add-dest-btn.open { border-style: solid; border-color: #2563eb; background: #eff6ff; }
+  .dest-picker { position: fixed; z-index: 40; width: 520px; max-width: calc(100vw - 16px); background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 28px rgba(15,23,42,.22); padding: 10px 12px; }
+  .dp-areas { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 3px solid #2563eb; margin-bottom: 10px; }
+  .dp-area { border: 2px solid #93c5fd; border-bottom: none; border-radius: 10px 10px 0 0; background: #eff6ff; color: #1d4ed8; font-weight: 700; font-size: 16px; padding: 6px 14px; cursor: pointer; font-family: inherit; }
+  .dp-area.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .dp-area .n { font-size: 12px; margin-left: 4px; opacity: .8; }
+  .dp-dests { display: flex; gap: 8px; flex-wrap: wrap; }
+  .dp-dest { border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 10px; padding: 10px 14px; font-size: 18px; font-weight: 700; cursor: pointer; font-family: inherit; color: #0f172a; }
+  .dp-dest:hover { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .dp-empty { color: #64748b; padding: 6px 2px; }
+  .dp-link { display: inline-block; margin-top: 10px; font-size: 15px; color: #2563eb; }
   /* 記入完了 */
   .complete-bar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
   .btn-complete { background: #16a34a; color: #fff; border-color: #15803d; font-weight: 700; }
@@ -211,6 +224,7 @@
   var tripStatus = null;        // 運行中・遠方帰りの判定（js/trips.js）
   var addMenuOpen = false;      // 「＋ 荷主追加」の荷主一覧を開いているか
   var changingSheetId = null;   // 「✎ 荷主を変更」中の表
+  var destPicker = null;        // 送り先の選択欄を開いている表 { sheetId, tab, area }
   var activeSheetId = null;     // 今表示している荷主の表
   var lastCreatedSheetId = null;
   var busy = false;            // まとめて割り当て中は、画面の自動再読み込みを止める
@@ -277,6 +291,13 @@
     // 「＋ 荷主追加」の一覧は、外側をクリックしたら閉じる
     document.addEventListener("click", function (e) {
       if (addMenuOpen && !e.target.closest(".add-tab-wrap")) { addMenuOpen = false; render(); }
+      if (destPicker && !e.target.closest(".dest-picker") && !e.target.closest("[data-open-dest-picker]")) { destPicker = null; render(); }
+    });
+    // 画面や表をスクロールしても、送り先の選択欄が「＋ 送り先」の下についていくように
+    window.addEventListener("scroll", positionDestPicker, true);
+    window.addEventListener("resize", positionDestPicker);
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && destPicker) { destPicker = null; render(); }
     });
     document.getElementById("logout-btn").addEventListener("click", signOut);
     document.getElementById("sheets-container").addEventListener("change", onContainerChange);
@@ -624,10 +645,11 @@
           ' <button class="del-link" data-delete-col-sheet="' + sheet.id + '" data-delete-col-dest="' + esc(c.destination) + '" data-delete-col-id="' + c.id + '">✕</button></span></th>';
       }).join("");
 
-      var addColSelect = '<th><select class="add-col-select" data-add-col-for="' + sheet.id + '">' +
-        '<option value="">＋列を追加</option>' +
-        availableDests.map(function (d) { return '<option value="' + esc(d.name) + '">' + esc(d.name) + "</option>"; }).join("") +
-        "</select></th>";
+      // 送り先の空欄（押すと「地域 → 送り先」の2段で選ぶ。2026-12-13）
+      var pickerOpen = destPicker && destPicker.sheetId === sheet.id && destPicker.tab === activeTab;
+      var addColSelect = '<th class="add-dest-th"><button type="button" class="add-dest-btn' + (pickerOpen ? " open" : "") +
+        '" data-open-dest-picker="' + sheet.id + '" title="送り先を選んで列を追加します">＋ 送り先</button></th>';
+      var pickerHtml = pickerOpen ? destPickerHtml(sheet.id, availableDests) : "";
 
       // 着地（列）ごとの運転手
       var driverRow = '<tr class="driver-row"><td>🚚 運転手</td><td></td>' +
@@ -741,12 +763,13 @@
             "<tbody>" + driverRow + bodyRows + blankRows + footerRow + noteRow + "</tbody>" +
           "</table></div>" +
           addRowBar +
-          datalist) +
+          datalist + pickerHtml) +
         "</div>"
       );
     }).join("");
 
     // 完了した表は、入力欄・選択欄・ボタンをすべて使えなくする（印刷と「修正する」は除く）
+    positionDestPicker();
     container.querySelectorAll(".sheet-card.locked .grid-table input, .sheet-card.locked .grid-table select, .sheet-card.locked .grid-table button, .sheet-card.locked [data-add-blank-sheet], .sheet-card.locked [data-add-bulk]")
       .forEach(function (el) { el.disabled = true; });
   }
@@ -782,12 +805,7 @@
       .select().single();
     if (error) { return error; }
     lastCreatedSheetId = sheet.id;
-    if (destinationsMaster.length > 0) {
-      var rows = destinationsMaster.map(function (d, idx) {
-        return { sheet_id: sheet.id, destination: d.name, sort_order: idx };
-      });
-      await supabaseClient.from("memo_sheet_columns").insert(rows);
-    }
+    // 送り先の列は空っぽで始める（「＋ 送り先」から選んで足す。2026-12-13）
     return null;
   }
 
@@ -1235,7 +1253,73 @@
     window.print();
   }
 
+  // ============================================================
+  // 送り先の選択欄（2026-12-13）：今の単価のタブの送り先を「地域 → 送り先」の2段で出す
+  // ============================================================
+  var AREA_ORDER = ["関東", "東海（直送）", "新潟（直送）", "北陸", "東海", "中継分", "うおいち", "京都・兵庫", "九州", "山口", "中国・四国"];
+  function areaOf(d) { return d.area || "その他"; }
+  function destPickerHtml(sheetId, availableDests) {
+    var areas = [];
+    availableDests.forEach(function (d) { if (areas.indexOf(areaOf(d)) === -1) areas.push(areaOf(d)); });
+    areas.sort(function (a, b) {
+      var ia = AREA_ORDER.indexOf(a), ib = AREA_ORDER.indexOf(b);
+      if (ia === -1) ia = 999; if (ib === -1) ib = 999;
+      return ia !== ib ? ia - ib : a.localeCompare(b, "ja");
+    });
+    if (!areas.length) {
+      return '<div class="dest-picker" id="dest-picker"><div class="dp-empty">この単価のタブの送り先は、すべて追加済みです。</div>' +
+        '<a class="dp-link" href="destinations.html">＋ 新しい送り先を登録する</a></div>';
+    }
+    var area = areas.indexOf(destPicker.area) !== -1 ? destPicker.area : areas[0];
+    destPicker.area = area;
+    var list = availableDests.filter(function (d) { return areaOf(d) === area; });
+    return '<div class="dest-picker" id="dest-picker">' +
+      '<div class="dp-areas">' + areas.map(function (a) {
+        var n = availableDests.filter(function (d) { return areaOf(d) === a; }).length;
+        return '<button type="button" class="dp-area' + (a === area ? " active" : "") + '" data-dest-area="' + esc(a) + '">' + esc(a) + '<span class="n">' + n + "</span></button>";
+      }).join("") + "</div>" +
+      '<div class="dp-dests">' + list.map(function (d) {
+        return '<button type="button" class="dp-dest" data-pick-dest="' + esc(d.name) + '" data-pick-sheet="' + sheetId + '">' + esc(d.name) + "</button>";
+      }).join("") + "</div>" +
+      '<a class="dp-link" href="destinations.html">＋ 新しい送り先を登録する</a></div>';
+  }
+  // 表の横スクロールで切れないよう、選択欄は「＋ 送り先」ボタンの真下に画面基準で置く
+  function positionDestPicker() {
+    var el = document.getElementById("dest-picker");
+    var btn = document.querySelector(".add-dest-btn.open");
+    if (!el || !btn) return;
+    var r = btn.getBoundingClientRect();
+    var left = Math.min(r.left, window.innerWidth - el.offsetWidth - 12);
+    el.style.left = Math.max(8, left) + "px";
+    el.style.top = (r.bottom + 6) + "px";
+  }
+  async function addDestColumn(sheetId, destName) {
+    var currentCols = columnsBySheet[sheetId] || [];
+    var maxOrder = currentCols.reduce(function (m, c) { return Math.max(m, c.sort_order || 0); }, -1);
+    var { error } = await supabaseClient.from("memo_sheet_columns").insert({ sheet_id: sheetId, destination: destName, sort_order: maxOrder + 1 });
+    if (error) { alert("送り先の追加に失敗しました: " + error.message); }
+    await loadDate();
+  }
+
   async function onContainerClick(e) {
+    // 送り先の選択欄
+    var openPicker = e.target.closest("[data-open-dest-picker]");
+    if (openPicker) {
+      var pid = openPicker.getAttribute("data-open-dest-picker");
+      destPicker = destPicker && destPicker.sheetId === pid ? null : { sheetId: pid, tab: activeTabBySheet[pid], area: destPicker ? destPicker.area : null };
+      render();
+      return;
+    }
+    var areaBtn = e.target.closest("[data-dest-area]");
+    if (areaBtn) { destPicker.area = areaBtn.getAttribute("data-dest-area"); render(); return; }
+    var pickBtn = e.target.closest("[data-pick-dest]");
+    if (pickBtn) {
+      var pSheet = pickBtn.getAttribute("data-pick-sheet"), pDest = pickBtn.getAttribute("data-pick-dest");
+      destPicker = null;
+      await addDestColumn(pSheet, pDest);
+      return;
+    }
+
     var printSheetId = e.target.getAttribute("data-print-sheet");
     if (printSheetId) { printSheet(printSheetId); return; }
 
