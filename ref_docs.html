@@ -35,6 +35,9 @@
   .del { background: none; border: none; color: #dc2626; cursor: pointer; font-family: inherit; font-size: 15px; }
   .res-table input { width: 100%; box-sizing: border-box; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 16px; }
   .res-table input.num { text-align: right; }
+  /* 荷主名・行き先・品名は長いことがあるので、見切れないように */
+  .res-table input[data-f="customer"] { min-width: 170px; }
+  .res-table input[data-f="destination"], .res-table input[data-f="item"] { min-width: 130px; }
   .res-table tr.chk td { background: #fffbeb; }
   .res-table tr.reg td { color: #94a3b8; }
   .tag { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 6px; }
