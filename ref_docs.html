@@ -251,7 +251,7 @@
         return '<tr class="' + (g.check ? "chk " : "") + (g.registered ? "reg" : "") + '" data-i="' + i + '">' +
           '<td><input type="checkbox" class="res-pick" ' + (g.registered ? "" : "checked") + "></td>" +
           '<td><input data-f="customer" value="' + esc(g.customer) + '" list="cust-list"></td>' +
-          '<td><input data-f="origin" value="' + esc(g.origin) + '" style="max-width:90px;"></td>' +
+          '<td><input data-f="origin" value="' + esc(g.origin) + '" style="min-width:90px;"></td>' +
           '<td><input data-f="destination" value="' + esc(g.destination) + '"></td>' +
           '<td><input data-f="item" value="' + esc(g.item) + '"></td>' +
           '<td><input data-f="unitPrice" class="num" value="' + esc(g.unitPrice == null ? "" : g.unitPrice) + '" style="max-width:90px;"></td>' +
