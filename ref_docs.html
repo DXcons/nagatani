@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>書類読み取り｜株式会社ながたに</title>
+<link rel="stylesheet" href="css/style.css">
+<!--
+  書類のAI読み取り（2026-12-21）
+  過去の請求書・配車日報などのPDF／写真をアップロード →「🤖 AI読み取り」→ このPCの見回り（AI読み取り/ai_worker.py）が
+  Claude Code で荷主・発地・着地・品名・単価を読み取る → 結果を確認して「荷主別の一覧」（customer_routes）に登録する
+-->
+<style>
+  .card h2 { font-size: 21px; margin: 0 0 12px; }
+  .upload-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+  .upload-row label { display: flex; flex-direction: column; gap: 4px; font-size: 16px; color: #475569; }
+  .upload-row input[type="text"] { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-family: inherit; font-size: 18px; min-width: 200px; }
+  .drop { border: 2px dashed #93c5fd; border-radius: 12px; background: #f8fbff; padding: 18px; text-align: center; color: #475569; margin-bottom: 12px; cursor: pointer; }
+  .drop.over { background: #eff6ff; border-color: #2563eb; }
+  .drop .files { margin-top: 8px; font-weight: 700; color: #1e3a8a; }
+  .hint { color: #64748b; font-size: 15px; margin-top: 8px; line-height: 1.6; }
+  table.list { width: 100%; border-collapse: collapse; }
+  table.list th, table.list td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; font-size: 17px; vertical-align: middle; }
+  table.list th { background: #f1f5f9; font-size: 15px; color: #475569; white-space: nowrap; }
+  .st { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .st.uploaded { background: #f1f5f9; color: #475569; }
+  .st.waiting { background: #fef3c7; color: #92400e; }
+  .st.working { background: #dbeafe; color: #1e40af; }
+  .st.done { background: #dcfce7; color: #166534; }
+  .st.error { background: #fee2e2; color: #991b1b; }
+  .msg { font-size: 14px; color: #64748b; margin-top: 3px; }
+  .btn-ai { background: #7c3aed; border-color: #6d28d9; color: #fff; font-weight: 700; }
+  .btn-ai:hover { background: #6d28d9; }
+  .link { background: none; border: none; color: #2563eb; cursor: pointer; font-family: inherit; font-size: 16px; padding: 0; text-decoration: underline; }
+  .del { background: none; border: none; color: #dc2626; cursor: pointer; font-family: inherit; font-size: 15px; }
+  .res-table input { width: 100%; box-sizing: border-box; padding: 5px 6px; border: 1px solid var(--border); border-radius: 6px; font-family: inherit; font-size: 16px; }
+  .res-table input.num { text-align: right; }
+  .res-table tr.chk td { background: #fffbeb; }
+  .res-table tr.reg td { color: #94a3b8; }
+  .tag { display: inline-block; font-size: 12px; font-weight: 700; border-radius: 6px; padding: 1px 6px; }
+  .tag.warn { background: #fde68a; color: #92400e; }
+  .tag.reg { background: #e2e8f0; color: #475569; }
+  .route-cust { font-size: 19px; font-weight: 700; margin: 14px 0 6px; }
+  .empty { color: #94a3b8; padding: 12px 4px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <h1>📄 書類読み取り</h1>
+  <nav>
+    <a class="btn btn-small" id="back-link" href="office.html">← 戻る</a>
+    <button class="btn btn-small" id="logout-btn">ログアウト</button>
+  </nav>
+</header>
+
+<div class="container">
+  <div class="card" style="margin-bottom:18px;">
+    <h2>① 書類をアップロード</h2>
+    <div class="drop" id="drop">
+      ここに PDF・写真 をドラッグするか、押して選んでください（複数まとめてOK）
+      <div class="files" id="drop-files"></div>
+      <input type="file" id="file-input" multiple accept=".pdf,image/*" style="display:none;">
+    </div>
+    <div class="upload-row">
+      <label>荷主名（分かれば。空欄でもOK）<input type="text" id="cust-hint" list="cust-list" placeholder="例：JF御来屋"></label>
+      <label>メモ（任意）<input type="text" id="note" placeholder="例：2025年10月分の請求書"></label>
+      <label style="flex-direction:row;align-items:center;gap:6px;"><input type="checkbox" id="auto-ai" checked> アップロードしたら、すぐAI読み取りを依頼する</label>
+      <button class="btn btn-primary" id="upload-btn">⬆ アップロード</button>
+    </div>
+    <datalist id="cust-list"></datalist>
+    <div class="hint">過去の<b>請求書</b>や<b>配車日報</b>など、荷主ごとの「発地・行き先・品名・単価」が分かる書類をアップロードしてください。スマホで撮った写真でも読み取れます。<br>
+      AI読み取りは、事務所のパソコンで平日9時〜22時に10分おきに確認して行います（結果が出るまで少し時間がかかります）。</div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px;">
+    <h2>② 書類と読み取りの状況</h2>
+    <div id="docs"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:18px;" id="result-card">
+    <h2>③ 読み取り結果の確認と登録</h2>
+    <div id="result"><div class="empty">②で「結果を見る」を押すと、ここに読み取った内容が出ます。</div></div>
+  </div>
+
+  <div class="card">
+    <h2>④ 荷主別の一覧（発地・行き先・品名・単価）</h2>
+    <div id="routes"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="js/supabase.js"></script>
+<script>
+(function () {
+  "use strict";
+  var BUCKET = "ref-docs";
+  var STATUS = { uploaded: "未依頼", waiting: "読み取り待ち", working: "読み取り中", done: "読み取り済み", error: "読み取れませんでした" };
+  var profile = null, docs = [], customers = [], routes = [], selectedFiles = [], currentDocId = null, resultRows = [];
+
+  function esc(s) { return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+  function fmtTime(ts) { if (!ts) return ""; var d = new Date(ts); return (d.getMonth() + 1) + "/" + d.getDate() + " " + String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
+  function numOrNull(v) { v = String(v == null ? "" : v).replace(/[０-９．]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).replace(/[,，\s円¥]/g, ""); return v === "" || isNaN(Number(v)) ? null : Number(v); }
+
+  async function init() {
+    profile = await requireProfileIn(["haisya", "office"]);
+    if (!profile) return;
+    if (profile.role === "haisya" || /haisya\.html/.test(document.referrer)) document.getElementById("back-link").href = "haisya.html";
+    document.getElementById("logout-btn").addEventListener("click", signOut);
+    var drop = document.getElementById("drop"), input = document.getElementById("file-input");
+    drop.addEventListener("click", function () { input.click(); });
+    input.addEventListener("change", function () { setFiles(input.files); });
+    drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", function () { drop.classList.remove("over"); });
+    drop.addEventListener("drop", function (e) { e.preventDefault(); drop.classList.remove("over"); setFiles(e.dataTransfer.files); });
+    document.getElementById("upload-btn").addEventListener("click", upload);
+    document.getElementById("docs").addEventListener("click", onDocsClick);
+    document.getElementById("result").addEventListener("click", onResultClick);
+    document.getElementById("routes").addEventListener("click", onRoutesClick);
+    supabaseClient.channel("ref_docs").on("postgres_changes", { event: "*", schema: "public", table: "ref_docs" }, function () { loadDocs(); }).subscribe();
+    await Promise.all([loadCustomers(), loadDocs(), loadRoutes()]);
+  }
+
+  function setFiles(list) {
+    selectedFiles = Array.prototype.slice.call(list || []);
+    document.getElementById("drop-files").textContent = selectedFiles.length ? selectedFiles.map(function (f) { return f.name; }).join("、") : "";
+  }
+
+  async function loadCustomers() {
+    var { data } = await supabaseClient.from("customers").select("id, name").order("name");
+    customers = data || [];
+    document.getElementById("cust-list").innerHTML = customers.map(function (c) { return '<option value="' + esc(c.name) + '">'; }).join("");
+  }
+
+  async function loadDocs() {
+    var { data, error } = await supabaseClient.from("ref_docs").select("*").order("created_at", { ascending: false });
+    if (error) { document.getElementById("docs").innerHTML = '<div class="empty">読み込めませんでした：' + esc(error.message) + "（データベースの設定がまだの可能性があります）</div>"; return; }
+    docs = data || [];
+    renderDocs();
+    if (currentDocId) renderResult();
+  }
+
+  function renderDocs() {
+    var el = document.getElementById("docs");
+    if (!docs.length) { el.innerHTML = '<div class="empty">まだ書類はありません。①からアップロードしてください。</div>'; return; }
+    el.innerHTML = '<table class="list"><thead><tr><th>アップロード</th><th>ファイル</th><th>荷主（メモ）</th><th>状態</th><th></th></tr></thead><tbody>' +
+      docs.map(function (d) {
+        var act = d.status === "done"
+          ? '<button class="btn btn-small" data-show="' + d.id + '">結果を見る</button> <button class="link" data-ai="' + d.id + '">読み直す</button>'
+          : d.status === "waiting" || d.status === "working" ? '<button class="link" data-cancel="' + d.id + '">依頼を取り消す</button>'
+          : '<button class="btn btn-small btn-ai" data-ai="' + d.id + '">🤖 AI読み取り</button>';
+        var msg = d.status === "waiting" ? "事務所のパソコンが10分おきに確認して読み取ります（平日9〜22時）" : (d.message || "");
+        return "<tr>" +
+          "<td>" + esc(fmtTime(d.created_at)) + "</td>" +
+          '<td><button class="link" data-open="' + d.id + '">' + esc(d.file_name) + "</button></td>" +
+          "<td>" + esc(d.customer_hint || "") + (d.note ? '<div class="msg">' + esc(d.note) + "</div>" : "") + "</td>" +
+          '<td><span class="st ' + d.status + '">' + STATUS[d.status] + "</span>" + (msg ? '<div class="msg">' + esc(msg) + "</div>" : "") + "</td>" +
+          "<td>" + act + ' <button class="del" data-del="' + d.id + '" title="削除">✕</button></td></tr>';
+      }).join("") + "</tbody></table>";
+  }
+
+  async function upload() {
+    if (!selectedFiles.length) { alert("アップロードする書類を選んでください。"); return; }
+    var btn = document.getElementById("upload-btn");
+    btn.disabled = true;
+    var hint = document.getElementById("cust-hint").value.trim(), note = document.getElementById("note").value.trim();
+    var auto = document.getElementById("auto-ai").checked;
+    var errors = [];
+    for (var i = 0; i < selectedFiles.length; i++) {
+      var f = selectedFiles[i];
+      btn.textContent = "アップロード中… " + (i + 1) + " / " + selectedFiles.length;
+      var ext = (f.name.match(/\.[A-Za-z0-9]+$/) || [".pdf"])[0].toLowerCase();
+      var now = new Date();
+      var path = now.getFullYear() + "/" + String(now.getMonth() + 1).padStart(2, "0") + "/" + crypto.randomUUID() + ext;
+      var up = await supabaseClient.storage.from(BUCKET).upload(path, f, { contentType: f.type || "application/octet-stream" });
+      if (up.error) { errors.push(f.name + "：" + up.error.message); continue; }
+      var row = { file_name: f.name, storage_path: path, mime_type: f.type || null, size_bytes: f.size, customer_hint: hint || null, note: note || null, uploaded_by: profile.id };
+      if (auto) { row.status = "waiting"; row.requested_at = new Date().toISOString(); }
+      var ins = await supabaseClient.from("ref_docs").insert(row);
+      if (ins.error) errors.push(f.name + "：" + ins.error.message);
+    }
+    btn.disabled = false; btn.textContent = "⬆ アップロード";
+    if (errors.length) alert("アップロードできなかったものがあります：\n" + errors.join("\n"));
+    setFiles([]); document.getElementById("file-input").value = "";
+    await loadDocs();
+  }
+
+  async function onDocsClick(e) {
+    var t = e.target.closest("[data-open],[data-ai],[data-cancel],[data-del],[data-show]");
+    if (!t) return;
+    var id = t.getAttribute("data-open") || t.getAttribute("data-ai") || t.getAttribute("data-cancel") || t.getAttribute("data-del") || t.getAttribute("data-show");
+    var d = docs.find(function (x) { return x.id === id; });
+    if (!d) return;
+    if (t.hasAttribute("data-open")) {
+      var s = await supabaseClient.storage.from(BUCKET).createSignedUrl(d.storage_path, 600);
+      if (s.error) { alert("開けませんでした：" + s.error.message); return; }
+      window.open(s.data.signedUrl, "_blank");
+    } else if (t.hasAttribute("data-ai")) {
+      if (d.status === "done" && !confirm("もう一度読み取りますか？（今の読み取り結果は置き換わります）")) return;
+      await supabaseClient.from("ref_docs").update({ status: "waiting", requested_at: new Date().toISOString(), message: null }).eq("id", id);
+      await loadDocs();
+    } else if (t.hasAttribute("data-cancel")) {
+      await supabaseClient.from("ref_docs").update({ status: "uploaded", message: "依頼を取り消しました" }).eq("id", id);
+      await loadDocs();
+    } else if (t.hasAttribute("data-del")) {
+      if (!confirm("「" + d.file_name + "」を削除しますか？（登録済みの荷主別の一覧は消えません）")) return;
+      await supabaseClient.storage.from(BUCKET).remove([d.storage_path]);
+      var r = await supabaseClient.from("ref_docs").delete().eq("id", id);
+      if (r.error) { alert("削除できませんでした：" + r.error.message); return; }
+      if (currentDocId === id) { currentDocId = null; document.getElementById("result").innerHTML = '<div class="empty">②で「結果を見る」を押すと、ここに読み取った内容が出ます。</div>'; }
+      await loadDocs();
+    } else if (t.hasAttribute("data-show")) {
+      currentDocId = id;
+      renderResult();
+      document.getElementById("result-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  // 読み取り結果：同じ「荷主・発地・着地・品名・単価・単位」の行はまとめる（何回出てきたか）
+  function routeKey(r) { return [r.customer, r.origin, r.destination, r.item, r.unitPrice == null ? "" : r.unitPrice, r.unit || "個"].join("|"); }
+  function registeredKeys() {
+    var byId = {}; customers.forEach(function (c) { byId[c.id] = c.name; });
+    var keys = {};
+    routes.forEach(function (r) { keys[[byId[r.customer_id] || "", r.origin || "", r.destination || "", r.item_name || "", r.unit_price == null ? "" : Number(r.unit_price), r.unit || "個"].join("|")] = true; });
+    return keys;
+  }
+
+  function renderResult() {
+    var d = docs.find(function (x) { return x.id === currentDocId; });
+    var el = document.getElementById("result");
+    if (!d || !d.result) { el.innerHTML = '<div class="empty">まだ読み取り結果がありません。</div>'; return; }
+    var groups = {}, order = [];
+    (d.result.rows || []).forEach(function (r) {
+      var k = routeKey(r);
+      if (!groups[k]) { groups[k] = { customer: r.customer || d.customer_hint || "", origin: r.origin || "", destination: r.destination || "", item: r.item || "",
+        unitPrice: r.unitPrice, unit: r.unit || "個", count: 0, qty: 0, check: false, notes: [] }; order.push(k); }
+      var g = groups[k]; g.count++; g.qty += Number(r.qty || 0); g.check = g.check || r.check;
+      [r.remark, r.note].forEach(function (n) { if (n && g.notes.indexOf(n) === -1) g.notes.push(n); });
+    });
+    var reg = registeredKeys();
+    resultRows = order.map(function (k) { var g = groups[k]; g.registered = !!reg[routeKey(g)]; return g; });
+    var info = esc(d.result.docType || "書類") + (d.result.date ? "（" + esc(d.result.date) + "）" : "") + (d.result.customer ? "　宛名：" + esc(d.result.customer) : "") +
+      "　明細 " + (d.result.rows || []).length + "行 → " + resultRows.length + "通り";
+    el.innerHTML = '<div style="margin-bottom:8px;"><b>' + esc(d.file_name) + "</b>　" + info + "</div>" +
+      '<div class="hint" style="margin:0 0 10px;">内容を確かめて、違うところは直してから「選んだ行を荷主別の一覧に登録」を押してください。黄色の行はAIが「確認が必要」とした行です。</div>' +
+      '<div class="table-wrap"><table class="list res-table"><thead><tr><th><input type="checkbox" id="res-all" checked></th><th>荷主</th><th>発地</th><th>行き先</th><th>品名</th><th>単価</th><th>単位</th><th>回数</th><th>備考・確認</th></tr></thead><tbody>' +
+      resultRows.map(function (g, i) {
+        return '<tr class="' + (g.check ? "chk " : "") + (g.registered ? "reg" : "") + '" data-i="' + i + '">' +
+          '<td><input type="checkbox" class="res-pick" ' + (g.registered ? "" : "checked") + "></td>" +
+          '<td><input data-f="customer" value="' + esc(g.customer) + '" list="cust-list"></td>' +
+          '<td><input data-f="origin" value="' + esc(g.origin) + '" style="max-width:90px;"></td>' +
+          '<td><input data-f="destination" value="' + esc(g.destination) + '"></td>' +
+          '<td><input data-f="item" value="' + esc(g.item) + '"></td>' +
+          '<td><input data-f="unitPrice" class="num" value="' + esc(g.unitPrice == null ? "" : g.unitPrice) + '" style="max-width:90px;"></td>' +
+          '<td><input data-f="unit" value="' + esc(g.unit) + '" style="max-width:56px;"></td>' +
+          "<td>" + g.count + "</td>" +
+          "<td>" + (g.check ? '<span class="tag warn">要確認</span> ' : "") + (g.registered ? '<span class="tag reg">登録済み</span> ' : "") + esc(g.notes.join(" ／ ")) + "</td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      '<div style="margin-top:12px;"><button class="btn btn-primary" id="register-btn">✅ 選んだ行を荷主別の一覧に登録</button></div>';
+    document.getElementById("res-all").addEventListener("change", function () {
+      var on = this.checked; el.querySelectorAll(".res-pick").forEach(function (c) { c.checked = on; });
+    });
+  }
+
+  async function onResultClick(e) {
+    if (e.target.id !== "register-btn") return;
+    var picked = [];
+    document.querySelectorAll("#result tbody tr").forEach(function (tr) {
+      if (!tr.querySelector(".res-pick").checked) return;
+      var v = function (f) { return tr.querySelector('[data-f="' + f + '"]').value.trim(); };
+      picked.push({ customer: v("customer"), origin: v("origin"), destination: v("destination"), item: v("item"), unitPrice: numOrNull(v("unitPrice")), unit: v("unit") || "個" });
+    });
+    if (!picked.length) { alert("登録する行を選んでください。"); return; }
+    if (picked.some(function (p) { return !p.customer; })) { alert("荷主が空欄の行があります。荷主を入れてください。"); return; }
+    // 荷主一覧にない荷主は、確認してから追加する
+    var missing = [];
+    picked.forEach(function (p) { if (!customers.some(function (c) { return c.name === p.customer; }) && missing.indexOf(p.customer) === -1) missing.push(p.customer); });
+    if (missing.length) {
+      if (!confirm("次の荷主は荷主一覧にありません。荷主一覧に追加して登録しますか？\n\n" + missing.join("\n"))) return;
+      var ins = await supabaseClient.from("customers").insert(missing.map(function (n) { return { name: n }; }));
+      if (ins.error) { alert("荷主の追加に失敗しました：" + ins.error.message); return; }
+      await loadCustomers();
+    }
+    var reg = registeredKeys();
+    var rows = picked.filter(function (p) { return !reg[routeKey(p)]; }).map(function (p) {
+      return { customer_id: customers.find(function (c) { return c.name === p.customer; }).id, origin: p.origin || null, destination: p.destination || null,
+        item_name: p.item || null, unit_price: p.unitPrice, unit: p.unit, source_doc_id: currentDocId, created_by: profile.id };
+    });
+    if (!rows.length) { alert("選んだ行は、すべて登録済みです。"); return; }
+    var r = await supabaseClient.from("customer_routes").insert(rows);
+    if (r.error) { alert("登録に失敗しました：" + r.error.message); return; }
+    alert(rows.length + "件を荷主別の一覧に登録しました。");
+    await loadRoutes();
+    renderResult();
+  }
+
+  async function loadRoutes() {
+    var { data, error } = await supabaseClient.from("customer_routes").select("*").order("created_at");
+    var el = document.getElementById("routes");
+    if (error) { el.innerHTML = '<div class="empty">読み込めませんでした：' + esc(error.message) + "</div>"; return; }
+    routes = data || [];
+    if (!routes.length) { el.innerHTML = '<div class="empty">まだ登録はありません。③で読み取り結果を確認して登録してください。</div>'; return; }
+    var byCust = {};
+    routes.forEach(function (r) { (byCust[r.customer_id] = byCust[r.customer_id] || []).push(r); });
+    var name = function (id) { return (customers.find(function (c) { return c.id === id; }) || {}).name || "(荷主不明)"; };
+    var ids = Object.keys(byCust).sort(function (a, b) { return name(a).localeCompare(name(b), "ja"); });
+    el.innerHTML = ids.map(function (id) {
+      var list = byCust[id].slice().sort(function (a, b) { return [a.origin, a.destination, a.item_name].join("|").localeCompare([b.origin, b.destination, b.item_name].join("|"), "ja"); });
+      return '<div class="route-cust">' + esc(name(id)) + "（" + list.length + "件）</div>" +
+        '<table class="list"><thead><tr><th>発地</th><th>行き先</th><th>品名</th><th style="text-align:right;">単価</th><th>単位</th><th></th></tr></thead><tbody>' +
+        list.map(function (r) {
+          return "<tr><td>" + esc(r.origin || "") + "</td><td>" + esc(r.destination || "") + "</td><td>" + esc(r.item_name || "") + '</td><td style="text-align:right;">' +
+            (r.unit_price == null ? "" : "¥" + Number(r.unit_price).toLocaleString("ja-JP")) + "</td><td>" + esc(r.unit || "") +
+            '</td><td><button class="del" data-route-del="' + r.id + '" title="削除">✕</button></td></tr>';
+        }).join("") + "</tbody></table>";
+    }).join("");
+  }
+
+  async function onRoutesClick(e) {
+    var id = e.target.getAttribute("data-route-del");
+    if (!id || !confirm("この行を荷主別の一覧から削除しますか？")) return;
+    var r = await supabaseClient.from("customer_routes").delete().eq("id", id);
+    if (r.error) { alert("削除できませんでした：" + r.error.message); return; }
+    await loadRoutes();
+    if (currentDocId) renderResult();
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
